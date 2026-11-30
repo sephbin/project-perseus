@@ -596,6 +596,13 @@ namespace ProjectPerseus.markers
 
         private static bool _legendViewOk;
         private static Document _evaluatedDoc;                       // the document the last evaluation read
+
+        // Revit hands out a new Document wrapper on every call: compare with Equals, never ==.
+        private static bool SameDoc(Document a, Document b)
+        {
+            try { return a != null && b != null && a.Equals(b); }
+            catch { return false; }
+        }
         private static HashSet<string> _selectedKeys = new HashSet<string>(); // Revit selection as Hit keys
 
         private static void PushLegend()
@@ -654,7 +661,7 @@ namespace ProjectPerseus.markers
             try
             {
                 var keys = new HashSet<string>();
-                if (e.GetDocument() == _evaluatedDoc)
+                if (SameDoc(e.GetDocument(), _evaluatedDoc))
                     foreach (var r in e.GetReferences()) keys.Add(KeyOf(r));
                 if (keys.SetEquals(_selectedKeys)) return;
                 _selectedKeys = keys;
@@ -664,8 +671,11 @@ namespace ProjectPerseus.markers
         }
 
         // Overlay thread: hand the click to the API context.
-        private static void OnLegendClicked(string setKey, int entry, LegendSelectMode mode) =>
+        private static void OnLegendClicked(string setKey, int entry, LegendSelectMode mode)
+        {
+            Log.Info($"[MarkerEngine] legend clicked: set '{setKey}' entry {entry} ({mode}).");
             OwnershipUiEvent.Run(app => SelectFromLegend(app, setKey, entry, mode));
+        }
 
         /// <summary>
         /// Selects the elements a legend row stands for (entry -1 = the whole set): Replace, or combined with the current
@@ -675,10 +685,14 @@ namespace ProjectPerseus.markers
         {
             var uidoc = app.ActiveUIDocument;
             var doc = uidoc?.Document;
-            if (doc == null || doc != _evaluatedDoc) return;
+            if (!SameDoc(doc, _evaluatedDoc))
+            {
+                Log.Info($"[MarkerEngine] legend click ignored: the active model isn't the one the markers were evaluated for.");
+                return;
+            }
             SetResult r;
             lock (_lock) _results.TryGetValue(setKey ?? "", out r);
-            if (r == null) return;
+            if (r == null) { Log.Info($"[MarkerEngine] legend click ignored: no result for set '{setKey}'."); return; }
             var rowKeys = entry < 0
                 ? new HashSet<string>(r.EntryKeys.Where(k => k != null).SelectMany(k => k))
                 : entry < r.EntryKeys.Length && r.EntryKeys[entry] != null ? r.EntryKeys[entry] : new HashSet<string>();

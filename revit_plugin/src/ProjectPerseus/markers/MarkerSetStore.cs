@@ -61,6 +61,14 @@ namespace ProjectPerseus.markers
         private static Timer _pushTimer;
         private static int _editVersion;
         private static bool _pushing;
+        private static DateTime _noPushBefore = DateTime.MinValue; // after a failed push: don't retry on every edit
+        private static bool _serverTooOld;                         // the server answered 404: no marker set API there
+
+        private const string TooOldNote =
+            "This Perseus server doesn't support shared marker sets yet (it needs a django-perseus update): your sets are saved on this computer only.";
+
+        private static bool Is404(Exception ex) =>
+            ex is System.Net.WebException wex && PairingSession.StatusOf(wex) == System.Net.HttpStatusCode.NotFound;
 
         /// <summary>Raised after any change (sets edited, added, removed, toggled, loaded from the server).</summary>
         internal static event Action Changed;
@@ -233,19 +241,22 @@ namespace ProjectPerseus.markers
             {
                 JObject dto = null;
                 string error = null;
+                bool notFound = false;
                 try { dto = JObject.Parse(WebHelper.Get(url, AuthService.GetAuthTokenSafely(), null, AuthService.GetAuthSchemeSafely())); }
-                catch (Exception ex) { error = ex.Message; }
+                catch (Exception ex) { error = ex.Message; notFound = Is404(ex); }
                 RunOnUi(() =>
                 {
                     _loading.Remove(key);
                     if (dto == null)
                     {
                         Log.Info($"[MarkerSetStore] marker sets not loaded from the server ({error}); using the local library.");
-                        ServerNote = "Couldn't reach the server: showing the sets saved on this computer.";
+                        _serverTooOld = notFound;
+                        ServerNote = notFound ? TooOldNote : "Couldn't reach the server: showing the sets saved on this computer.";
                         RaiseReloaded();
                         return;
                     }
                     ServerNote = "";
+                    _serverTooOld = false;
                     Apply(key, dto);
                 });
             });
@@ -345,30 +356,42 @@ namespace ProjectPerseus.markers
             if (!_data.Dirty) return;
             string baseUrl = BaseUrl();
             if (baseUrl == null) return;
+            if (_serverTooOld) return; // retried after the next successful load
             if (_pushing) { SchedulePush(PushDelay); return; }
+            if (DateTime.UtcNow < _noPushBefore) { SchedulePush(_noPushBefore - DateTime.UtcNow); return; }
             _pushing = true;
             int version = _editVersion;
             string body = JsonConvert.SerializeObject(new { sets = _data.Sets, prefs = _data.Prefs });
             Task.Run(() =>
             {
                 string updated = null, error = null;
+                bool notFound = false;
                 try
                 {
                     var resp = JObject.Parse(WebHelper.Put($"{baseUrl}/api/marker-sets/private/", AuthService.GetAuthTokenSafely(),
                                                           body, AuthService.GetAuthSchemeSafely(), 15000));
                     updated = resp.Value<string>("updated_at") ?? "";
                 }
-                catch (Exception ex) { error = PairingSession.Describe(ex); }
+                catch (Exception ex) { error = PairingSession.Describe(ex); notFound = Is404(ex); }
                 RunOnUi(() =>
                 {
                     _pushing = false;
                     if (error != null)
                     {
-                        Log.Info($"[MarkerSetStore] private marker sets not saved to the server ({error}); retrying later.");
+                        if (notFound)
+                        {
+                            _serverTooOld = true;
+                            ServerNote = TooOldNote;
+                            Log.Info("[MarkerSetStore] the server has no marker set API (404); private sets stay on this computer.");
+                            return;
+                        }
+                        Log.Info($"[MarkerSetStore] private marker sets not saved to the server ({error}); retrying in 2 minutes.");
                         ServerNote = "Saved on this computer; the server copy will update when it can be reached.";
+                        _noPushBefore = DateTime.UtcNow.AddMinutes(2);
                         SchedulePush(TimeSpan.FromMinutes(2));
                         return;
                     }
+                    _noPushBefore = DateTime.MinValue;
                     ServerNote = "";
                     _data.SyncedAt = updated;
                     if (version == _editVersion) _data.Dirty = false;
