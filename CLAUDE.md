@@ -450,6 +450,12 @@ ProjectPerseus/
 │   │                             without showing the window. Volatile publish pattern: _overlay
 │   │                             written before _dispatcher so Update() callers see both or neither.
 │   │                             BeginInvoke drives all show/hide/update calls to the overlay.
+│   │                             LegendClicked event (raised on the overlay thread by ui/MarkerLegendWindow) -> MarkerEngine.
+│   ├── MarkerLegendWindow.cs     NEW (2026-11-30). The marker legend card as its own non-activating window (the overlay is
+│   │                             click-through), placed by ViolationOverlay at the view's top-left. Rows select: click = replace,
+│   │                             Ctrl add, Shift intersect, Alt subtract (header = whole set); hover chip shows the mode (keys polled,
+│   │                             GetAsyncKeyState; Alt-click sends a dummy key so Revit's key tips don't open). Counts "x/y" = selected.
+│   ├── MarkerPublishDialog.cs    NEW (2026-11-30). Modal scope picker for publishing a marker set (this model / project / server).
 │   ├── MarkerIcons.cs            NEW (2026-11-06). Stroked 16x16 glyph geometries (lock, dropbolt, bolt, key, card, bell,
 │   │                             flame, shield...) keyed by string (stored in marker sets: never rename a key). Badge() =
 │   │                             white glyph on a coloured disc (overlay + panel), Glyph() = glyph alone.
@@ -537,6 +543,9 @@ ProjectPerseus/
 │   │                             Ctrl/Shift multi-select (colour/icon/display/parameter/match edits apply to all selected): colour dialog, icon menu, match, value
 │   │                             with distinct-value suggestions, label, in-view count; Auto-fill from values). Live apply
 │   │                             (400 ms debounce -> MarkerSetStore.NotifyChanged). Model reads via OwnershipUiEvent.
+│   │                             List = MY SETS + PUBLISHED (scope chip). Set bar: Show in the legend (per set), Publish… / Update
+│   │                             published… (ui/MarkerPublishDialog, PairingSession on a Task), published sets read-only (editor
+│   │                             disabled): Edit a copy / Unpublish. Refresh re-reads the server; footer shows MarkerSetStore.ServerNote.
 │   ├── ViolationListForm.cs      NEW (2026-08-24). Modeless WinForms form (System.Windows.Forms.Form).
 │   │                             Top panel: DataGridView of all current violations (Severity|Rule|
 │   │                             Element|Message). Bottom panel: violations for the selected element(s),
@@ -554,7 +563,7 @@ ProjectPerseus/
 │   │                             per-node fonts (TreeNode.NodeFont leaked GDI fonts and crashed Revit at 10k handles), tree
 │   │                             redraw paused above 7000 GDI objects.
 │   ├── StatusBadge.cs            (Renamed from OwnershipBadge.cs, 2026-11-06.) Borderless, non-activating WPF pill owned
-│   │                             by the Revit main window: colour + text + tooltip, Clicked event. Explicitly sized from its
+│   │                             by the Revit main window: colour + text (or SetIcon glyph) + tooltip, Clicked event. Explicitly sized from its
 │   │                             measured content (not SizeToContent, which reported stale widths and made the pill jump).
 │   ├── SyncStatusToast.cs        NEW (2026-11-05). Non-activating status card (bottom-right of Revit) on its own STA
 │   │                             thread, so it paints while the UI thread is blocked in the sync event. Shown before the
@@ -562,14 +571,19 @@ ProjectPerseus/
 │   │                             (Progress(); same-step updates throttled to 10/s) for the post-sync collection/upload.
 │   └── StatusBadgeController.cs  (Renamed from OwnershipBadgeController.cs, 2026-11-06.) Places the status-bar badges in
 │                                 Revit's status bar (finds msctls_statusbar32 or the bottom strip; left of its right-hand
-│                                 controls): [⚠ violations][ownership]. Ownership: PerseusCyan count of elements the user
+│                                 controls): [eye][⚠ violations][ownership]. Eye (2026-11-30): toggles MarkerSetStore.ShowMarkers,
+│                                 shown while any marker set is switched on (purple open / grey closed). Ownership: PerseusCyan count of elements the user
 │                                 owns (OwnershipTracker), click opens OwnershipForm. Violations: count coloured by worst
 │                                 severity (ViolationHighlightController.Update), hidden at 0 or when the counts are for
 │                                 another document (SetActiveDocument/DocKey), click opens ViolationListForm.Open.
 │                                 250 ms DispatcherTimer on the main thread; logs the status bar layout it found once.
 ├── markers/                      NEW (2026-11-06). Parameter markers: rings + icons around elements by parameter value.
-│   ├── MarkerSetStore.cs         User library of models/MarkerSet at %AppData%\ProjectPerseus\marker_sets.json (not per
-│   │                             model; Import/Export JSON to share). ShowMarkers / ShowLegend master switches. Changed event.
+│   ├── MarkerSetStore.cs         Private sets (models/MarkerSet) at %AppData%\ProjectPerseus\marker_sets.json AND on the server
+│   │                             (2026-11-30; django-perseus marker_sets.py, per Windows user: pushed 3 s after edits, Dirty/SyncedAt,
+│   │                             newer server copy replaces local when nothing unpushed) + published sets per model GUID (server /
+│   │                             project / model; read-only, Enabled/ShowLegend per user in Prefs by MarkerSet.Key). Loaded on
+│   │                             ModelOpened (SyncOrchestrator) / SetActiveSource (engine), never at startup. Publish / Unpublish via
+│   │                             PairingSession (background threads). ShowMarkers master switch; ShowLegend is per set. Changed / Reloaded.
 │   └── MarkerEngine.cs           Idling-driven, debounced (gap scales with evaluation time) evaluation of enabled sets
 │                                 against FilteredElementCollector(doc, activeView.Id): categories -> optional
 │                                 FilterEvaluator expression over all params + Family/Type/Category/Level -> entries grouped
@@ -590,6 +604,9 @@ ProjectPerseus/
 │                                 Display Label (2026-11-19): the matched value as a text tag beside the element (Hit.Text, stacked by
 │                                 Slot; drawn by ui/ViolationOverlay.MakeLabel). Sets can be limited to views: MarkerSet.Views (picked,
 │                                 by UniqueId) + ViewRegex on the view name (ShowsIn); other views skip the set (SetResult.NotInView).
+│                                 Results keyed by MarkerSet.Key (private and published copies share an Id); SetResult.EntryKeys =
+│                                 hit keys per entry. SelectionChanged -> selected keys -> legend "x/y"; legend click (LegendClicked) ->
+│                                 OwnershipUiEvent -> SelectFromLegend (SetElementIds, or SetReferences when links are involved).
 ├── federator/                    NEW (2026-11-08, branch develop/federator). Consultant link comparison; plan in
 │   │                             /FEDERATOR_PLAN.md. Old version = archived .rvt the user picks; results + comments are
 │   │                             stored in the host model as plugin data (Extensible Storage). No UI yet (F4 next).
@@ -784,7 +801,8 @@ ProjectPerseus/
 │   ├── ReplacementCandidate.cs   NEW (2026-11-08). Likely replacement of a deleted element (uid, type, score, reason).
 │   ├── MarkerSet.cs              NEW (2026-11-06). Marker set DTO: Name, Enabled, Categories (BuiltInCategory names),
 │   │                             IncludeLinks, Filter, Parameters (list; first = default for entries without one; legacy "Parameter" read), Entries (Enabled, Label, Parameter, Display ring/square/outline/icon-only (legacy ShowRing read), Match equals/contains/regex/any/empty/>/>=/</<= (numeric: double params in internal units via UnitFormatUtils.TryParse of the threshold in host units; else first number in the text), Value,
-│   │                             Color "#RRGGBB", Icon = ui/MarkerIcons key).
+│   │                             Color "#RRGGBB", Icon = ui/MarkerIcons key). ShowLegend (per set), PublishedId (private copy of a
+│   │                             published set), [JsonIgnore] Published info + Key.
 │   ├── OwnershipSnapshot.cs      NEW (2026-11-05). Who owns which elements/worksets (nested ElementRow, WorksetRow).
 │   ├── ViolationHighlightDto.cs  NEW (2026-08-24). DTO for /source/<guid>/violations/ response:
 │   │                             ElementUniqueId, RuleName, Severity, Message, ElementName.

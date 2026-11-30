@@ -18,6 +18,38 @@ namespace ProjectPerseus.models
         public string Name { get; set; } = "New marker set";
         public bool Enabled { get; set; } = true;
 
+        /// <summary>List this set's entries in the view legend.</summary>
+        public bool ShowLegend { get; set; } = true;
+
+        /// <summary>
+        /// Private sets: the set id this set is published under (a copy of a published set keeps the original's id, so
+        /// publishing it again replaces that one). Blank = the set's own Id.
+        /// </summary>
+        public string PublishedId { get; set; } = "";
+
+        [JsonIgnore]
+        public string PublishId => string.IsNullOrWhiteSpace(PublishedId) ? Id : PublishedId;
+
+        /// <summary>Where a published set came from (django-perseus marker_sets.py). Null = one of the user's private sets.</summary>
+        public class PublishedInfo
+        {
+            public string Scope = "";       // server | project | source
+            public string ScopeName = "";   // Server-wide / Project / This model
+            public string Where = "";       // project / model name
+            public string PublishedBy = "";
+            public string UpdatedAt = "";
+        }
+
+        [JsonIgnore]
+        public PublishedInfo Published { get; set; }
+
+        [JsonIgnore]
+        public bool IsPublished => Published != null;
+
+        /// <summary>Unique per loaded set (a private set and its published copy share an Id).</summary>
+        [JsonIgnore]
+        public string Key => Published == null ? Id : Published.Scope + ":" + Id;
+
         /// <summary>BuiltInCategory names, e.g. "OST_Doors". Empty = no elements.</summary>
         public List<string> Categories { get; set; } = new List<string>();
 

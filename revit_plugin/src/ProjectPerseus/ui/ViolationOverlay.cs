@@ -88,8 +88,7 @@ namespace ProjectPerseus.ui
         private readonly TextBlock       _statusText;
         private readonly Border          _blockingLabel;
         private readonly Canvas          _markerCanvas;
-        private readonly Border          _legend;
-        private readonly StackPanel      _legendStack;
+        private readonly MarkerLegendWindow _legendWindow; // clickable legend card (its own window)
         private bool _hasLegend;
 
         // One per marker: the ring (Grid of ellipses) and its optional icon badge.
@@ -148,24 +147,10 @@ namespace ProjectPerseus.ui
 
             _markerCanvas = new Canvas { IsHitTestVisible = false, ClipToBounds = true };
 
-            _legendStack = new StackPanel { Orientation = Orientation.Vertical };
-            _legend = new Border
-            {
-                Background          = new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)),
-                BorderBrush         = new SolidColorBrush(Color.FromArgb(0x40, 0, 0, 0)),
-                BorderThickness     = new Thickness(1),
-                CornerRadius        = new CornerRadius(6),
-                Padding             = new Thickness(10, 6, 12, 8),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment   = VerticalAlignment.Top,
-                Child               = _legendStack,
-                Visibility          = Visibility.Collapsed,
-                IsHitTestVisible    = false,
-            };
+            _legendWindow = new MarkerLegendWindow(revitHwnd);
 
             var grid = new Grid();
             grid.Children.Add(_markerCanvas);   // bottom layer: element markers
-            grid.Children.Add(_legend);         // marker legend card (top-left of the view)
             grid.Children.Add(_blockingLabel);  // top layer: blocking count pill
             Content = grid;
 
@@ -182,7 +167,11 @@ namespace ProjectPerseus.ui
             };
 
             SourceInitialized += OnSourceInitialized;
-            Closed += (s, e) => UninstallMouseHook();
+            Closed += (s, e) =>
+            {
+                UninstallMouseHook();
+                try { _legendWindow.Close(); } catch { /* closing */ }
+            };
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -357,6 +346,7 @@ namespace ProjectPerseus.ui
             {
                 _positionTimer.Stop();
                 if (IsVisible) Hide();
+                HideLegendWindow();
                 return;
             }
             if (!_positionTimer.IsEnabled) _positionTimer.Start();
@@ -778,54 +768,19 @@ namespace ProjectPerseus.ui
 
         internal void SetLegend(List<OverlayLegendRow> rows)
         {
-            _legendStack.Children.Clear();
-            _hasLegend = rows != null && rows.Count > 0;
-            if (_hasLegend)
-            {
-                var ink   = new SolidColorBrush(Color.FromRgb(0x2F, 0x3D, 0x57)); ink.Freeze();
-                var muted = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80)); muted.Freeze();
-                bool first = true;
-                foreach (var row in rows)
-                {
-                    if (row.IsHeader)
-                    {
-                        _legendStack.Children.Add(new TextBlock
-                        {
-                            Text       = row.Label,
-                            FontWeight = FontWeights.SemiBold,
-                            FontSize   = 11.5,
-                            Foreground = ink,
-                            Margin     = new Thickness(0, first ? 0 : 6, 0, 2),
-                        });
-                        first = false;
-                        continue;
-                    }
-                    var color = Color.FromRgb(row.R, row.G, row.B);
-                    var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1, 0, 1) };
-                    line.Children.Add(LegendSwatch(row.Display, row.Icon, color));
-                    line.Children.Add(new TextBlock
-                    {
-                        Text = row.Label, FontSize = 11, Foreground = ink,
-                        Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                    });
-                    line.Children.Add(new TextBlock
-                    {
-                        Text = row.Count.ToString("N0"), FontSize = 11, Foreground = muted,
-                        Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                    });
-                    _legendStack.Children.Add(line);
-                }
-            }
+            _legendWindow.SetRows(rows);
+            _hasLegend = _legendWindow.HasRows;
             UpdateLegendPlacement();
             ManageTimer();
         }
 
         private void UpdateLegendPlacement()
         {
-            bool show = _hasLegend && _inModelView;
-            _legend.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            if (show) _legend.Margin = new Thickness(_vpLeft + 12, _vpTop + 12, 0, 0);
+            bool show = _hasLegend && _inModelView && _hwnd != IntPtr.Zero;
+            _legendWindow.Place(Left + _vpLeft + 12, Top + _vpTop + 12, show);
         }
+
+        private void HideLegendWindow() => _legendWindow.Place(0, 0, false);
 
         private void SyncPosition()
         {
@@ -837,6 +792,7 @@ namespace ProjectPerseus.ui
             {
                 _revitForeground = false;
                 if (IsVisible) Hide();
+                HideLegendWindow();
                 return;
             }
 

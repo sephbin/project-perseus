@@ -31,10 +31,16 @@ namespace ProjectPerseus.ui
         internal bool IsHeader;  // set name
         internal string Label;
         internal int Count;
+        internal int Selected = -1; // of Count, how many are selected in Revit (-1 = don't show)
         internal byte R, G, B;
         internal string Icon;
         internal models.MarkerSet.DisplayKind Display;
+        internal string SetKey;  // MarkerSet.Key, for click-to-select
+        internal int Entry = -1; // legend entry index; -1 = header (the whole set)
     }
+
+    /// <summary>How a legend click combines with the Revit selection (plain click / Ctrl / Shift / Alt).</summary>
+    internal enum LegendSelectMode { Replace, Add, Intersect, Subtract }
 
     // Owns the dedicated STA thread and Dispatcher for ViolationOverlay.
     // Thread safety: _overlay is written before _dispatcher (volatile publish pattern),
@@ -43,6 +49,15 @@ namespace ProjectPerseus.ui
     {
         private static ViolationOverlay          _overlay;
         private static volatile Dispatcher       _dispatcher;
+
+        /// <summary>A legend row was clicked (raised on the overlay thread): set key, entry (-1 = whole set), mode.</summary>
+        internal static event Action<string, int, LegendSelectMode> LegendClicked;
+
+        internal static void RaiseLegendClicked(string setKey, int entry, LegendSelectMode mode)
+        {
+            try { LegendClicked?.Invoke(setKey, entry, mode); }
+            catch (Exception ex) { Log.Warn($"[ViolationOverlay] legend click failed: {ex.Message}"); }
+        }
 
         internal static void Start(IntPtr revitHwnd)
         {

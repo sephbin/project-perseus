@@ -463,6 +463,8 @@
     <Compile Include="ui\StatusBadge.cs" />
     <Compile Include="ui\MarkerIcons.cs" />
     <Compile Include="ui\MarkerSetsWindow.cs" />
+    <Compile Include="ui\MarkerLegendWindow.cs" />
+    <Compile Include="ui\MarkerPublishDialog.cs" />
     <Compile Include="ui\MultiPick.cs" />
     <Compile Include="ui\BadgeHitOverlay.cs" />
     <Compile Include="ui\TextPrompt.cs" />

@@ -11,8 +11,8 @@ namespace ProjectPerseus.ui
     /// <summary>
     /// Owns the status-bar badges and keeps them sitting in Revit's status bar, just left of the status bar's own
     /// controls on the right (worksets, design options, selection filter...):
-    ///     [ ⚠ 12 ] [ 345 ]   | worksets | design options | ...
-    ///   violations  ownership
+    ///     [ eye ] [ ⚠ 12 ] [ 345 ]   | worksets | design options | ...
+    ///    markers  violations  ownership
     /// Revit gives add-ins no way to add to the status bar, so each badge is a separate owned window placed over it
     /// and re-placed every 250 ms (cheap: only moves when something moved). Runs on the Revit main thread.
     /// The ownership badge is fed by OwnershipTracker; the violation badge by ViolationHighlightController.Update.
@@ -25,7 +25,24 @@ namespace ProjectPerseus.ui
         private static readonly Color OwnershipFill  = Color.FromRgb(0x00, 0xA0, 0xE0); // PerseusCyan
         private static readonly Color OwnershipHover = Color.FromRgb(0x00, 0x86, 0xBD);
 
-        private static StatusBadge _ownership, _violations;
+        private static StatusBadge _ownership, _violations, _markers;
+
+        // Parameter markers on / off (MarkerSetStore.ShowMarkers): open eye in purple, closed eye in grey.
+        private static readonly Color MarkersOnFill   = Color.FromRgb(0x7B, 0x4F, 0xD6);
+        private static readonly Color MarkersOnHover  = Color.FromRgb(0x65, 0x3D, 0xB8);
+        private static readonly Color MarkersOffFill  = Color.FromRgb(0x8A, 0x93, 0xA3);
+        private static readonly Color MarkersOffHover = Color.FromRgb(0x6F, 0x78, 0x88);
+        private static readonly Geometry EyeOpen = FrozenGeometry(
+            "M 1,6 C 3.5,1.5 12.5,1.5 15,6 C 12.5,10.5 3.5,10.5 1,6 Z M 8,3.6 A 2.4,2.4 0 1 1 7.99,3.6 Z");
+        private static readonly Geometry EyeClosed = FrozenGeometry(
+            "M 1,4 C 3.5,8.5 12.5,8.5 15,4 M 4,7.2 L 3,9.4 M 8,8.4 L 8,10.8 M 12,7.2 L 13,9.4");
+
+        private static Geometry FrozenGeometry(string data)
+        {
+            var g = Geometry.Parse(data);
+            g.Freeze();
+            return g;
+        }
         private static DispatcherTimer _timer;
         private static IntPtr _revit;
         private static IntPtr _statusBar;
@@ -57,6 +74,9 @@ namespace ProjectPerseus.ui
                 SeverityColors(null, out fill, out hover);
                 _violations = new StatusBadge(revitHwnd, fill, hover);
                 _violations.Clicked += () => SafeInvoke(OnViolationsClick, "violations");
+                _markers = new StatusBadge(revitHwnd, MarkersOnFill, MarkersOnHover);
+                _markers.Clicked += () => SafeInvoke(ToggleMarkers, "markers");
+                markers.MarkerSetStore.Changed += Place;
 
                 _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
                 _timer.Tick += (s, e) => Place();
@@ -120,8 +140,20 @@ namespace ProjectPerseus.ui
 
         internal static void Shutdown()
         {
-            try { _timer?.Stop(); _ownership?.Close(); _violations?.Close(); } catch { /* shutting down */ }
-            _ownership = _violations = null;
+            try
+            {
+                _timer?.Stop();
+                markers.MarkerSetStore.Changed -= Place;
+                _ownership?.Close(); _violations?.Close(); _markers?.Close();
+            }
+            catch { /* shutting down */ }
+            _ownership = _violations = _markers = null;
+        }
+
+        private static void ToggleMarkers()
+        {
+            markers.MarkerSetStore.ShowMarkers = !markers.MarkerSetStore.ShowMarkers;
+            Place();
         }
 
         private static void SafeInvoke(Action action, string what)
@@ -153,10 +185,12 @@ namespace ProjectPerseus.ui
                 bool docShown = _activeDocKey != null;
                 bool showOwnership = revitShown && docShown && _ownershipWanted;
                 bool showViolations = revitShown && docShown && _violationCount > 0 && _violationDocKey == _activeDocKey;
+                bool showMarkers = revitShown && docShown && _markers != null && markers.MarkerSetStore.AnyEnabled;
 
                 if (!showOwnership && _ownership.IsVisible) _ownership.Hide();
                 if (!showViolations && _violations.IsVisible) _violations.Hide();
-                if (!showOwnership && !showViolations) return;
+                if (!showMarkers && _markers != null && _markers.IsVisible) _markers.Hide();
+                if (!showOwnership && !showViolations && !showMarkers) return;
 
                 if (_statusBar == IntPtr.Zero || !IsWindow(_statusBar) || !IsWindowVisible(_statusBar))
                     _statusBar = FindStatusBar(_revit);
@@ -189,7 +223,15 @@ namespace ProjectPerseus.ui
                     SeverityColors(_violationSeverity, out fill, out hover);
                     _violations.SetColors(fill, hover);
                     _violations.SetContent("\u26A0 " + _violationCount.ToString("N0"), _violationTip);
-                    PlaceBadge(_violations, right, bar);
+                    right = PlaceBadge(_violations, right, bar) - Gap;
+                }
+                if (showMarkers)
+                {
+                    bool on = markers.MarkerSetStore.ShowMarkers;
+                    _markers.SetColors(on ? MarkersOnFill : MarkersOffFill, on ? MarkersOnHover : MarkersOffHover);
+                    _markers.SetIcon(on ? EyeOpen : EyeClosed,
+                        on ? "Parameter markers are shown.\nClick to hide them." : "Parameter markers are hidden.\nClick to show them.");
+                    PlaceBadge(_markers, right, bar);
                 }
             }
             catch (Exception ex)

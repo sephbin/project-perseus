@@ -67,6 +67,7 @@ namespace ProjectPerseus.markers
             internal int MarkedInLinks;// ... of which in linked models
             internal int ParamMissing; // matched elements with no such parameter / pseudo field
             internal int[] EntryCounts = new int[0];
+            internal HashSet<string>[] EntryKeys = new HashSet<string>[0]; // Hit.Key of each entry's elements (legend selection)
             internal string Error;
             internal bool NotInView;   // the set's view list / view name pattern leaves this view out
         }
@@ -101,7 +102,9 @@ namespace ProjectPerseus.markers
             app.ViewActivated += OnViewActivated;
             app.ControlledApplication.DocumentChanged += OnDocumentChanged;
             app.ControlledApplication.DocumentClosed += OnDocumentClosed;
+            app.SelectionChanged += OnSelectionChanged;
             MarkerSetStore.Changed += MarkDirty;
+            ViolationOverlayController.LegendClicked += OnLegendClicked;
         }
 
         internal static void Unsubscribe(UIControlledApplication app)
@@ -110,7 +113,9 @@ namespace ProjectPerseus.markers
             app.ViewActivated -= OnViewActivated;
             app.ControlledApplication.DocumentChanged -= OnDocumentChanged;
             app.ControlledApplication.DocumentClosed -= OnDocumentClosed;
+            app.SelectionChanged -= OnSelectionChanged;
             MarkerSetStore.Changed -= MarkDirty;
+            ViolationOverlayController.LegendClicked -= OnLegendClicked;
         }
 
         internal static void MarkDirty()
@@ -152,10 +157,13 @@ namespace ProjectPerseus.markers
         {
             var hits = new List<Hit>();
             var results = new Dictionary<string, SetResult>();
-            var sets = MarkerSetStore.Sets.Where(s => s.Enabled).ToList();
 
             Document doc = uidoc?.Document;
             View view = uidoc?.ActiveView;
+            // Published sets depend on the active model (its project / its own sets).
+            MarkerSetStore.SetActiveSource(doc != null && !doc.IsFamilyDocument ? ModelGuidStorage.TryGet(doc) ?? "" : "");
+            var sets = MarkerSetStore.AllSets.Where(s => s.Enabled).ToList();
+            _evaluatedDoc = doc;
             string note = null;
             if (!MarkerSetStore.ShowMarkers) note = "Markers are switched off.";
             else if (doc == null || view == null) note = "No model open.";
@@ -174,15 +182,15 @@ namespace ProjectPerseus.markers
                     // Sets limited to some views (picked, or by view name) are skipped elsewhere.
                     if (!set.ShowsIn(view.UniqueId, view.Name, out string viewError))
                     {
-                        results[set.Id] = new SetResult
+                        results[set.Key] = new SetResult
                         {
-                            SetId = set.Id, EntryCounts = new int[set.Entries.Count], Error = viewError, NotInView = viewError == null,
+                            SetId = set.Key, EntryCounts = new int[set.Entries.Count], Error = viewError, NotInView = viewError == null,
                         };
                         continue;
                     }
                     int before = hits.Count;
                     var r = EvaluateSet(doc, view, set, links, rings, slots, hits);
-                    results[set.Id] = r;
+                    results[set.Key] = r;
                     if (r.Error != null) Log.Info($"[MarkerEngine] set '{set.Name}': {r.Error}");
                     LogResultIfChanged(doc, view, set, r, hits, before);
                 }
@@ -206,8 +214,8 @@ namespace ProjectPerseus.markers
                               (r.Error != null ? $"; error: {r.Error}" : "");
                 lock (_lastLogged)
                 {
-                    if (_lastLogged.TryGetValue(set.Id, out var last) && last == line) return;
-                    _lastLogged[set.Id] = line;
+                    if (_lastLogged.TryGetValue(set.Key, out var last) && last == line) return;
+                    _lastLogged[set.Key] = line;
                 }
                 Log.Info("[MarkerEngine] " + line);
             }
@@ -223,7 +231,11 @@ namespace ProjectPerseus.markers
         private static SetResult EvaluateSet(Document doc, View view, MarkerSet set, List<LinkSource> links,
                                              Dictionary<string, int> rings, Dictionary<string, int> slots, List<Hit> hits)
         {
-            var r = new SetResult { SetId = set.Id, EntryCounts = new int[set.Entries.Count] };
+            var r = new SetResult
+            {
+                SetId = set.Key, EntryCounts = new int[set.Entries.Count],
+                EntryKeys = set.Entries.Select(_ => new HashSet<string>()).ToArray(),
+            };
             var cats = ParseCategories(set.Categories);
             if (cats.Count == 0) { r.Error = "Pick at least one category."; return r; }
             if (!set.Entries.Any(x => x.Enabled)) { r.Error = "Add a legend entry."; return r; }
@@ -298,6 +310,7 @@ namespace ProjectPerseus.markers
                 foreach (int entry in matched)
                 {
                     r.EntryCounts[entry]++;
+                    r.EntryKeys[entry].Add(key);
                     var e = set.Entries[entry];
                     var c = colors[entry];
                     var hit = new Hit { Key = key, BBox = bb, R = c.R, G = c.G, B = c.B, Icon = e.Icon, Display = e.Display };
@@ -573,35 +586,156 @@ namespace ProjectPerseus.markers
             if (_outlinePoints >= MaxOutlinePointsPerView)
                 Log.Info($"[MarkerEngine] outline budget ({MaxOutlinePointsPerView:N0} points) reached; remaining outline marks drawn as squares");
             _lastViewNote = note;
-            ViolationOverlayController.UpdateLegend(BuildLegend(results, note == null));
+            _legendViewOk = note == null;
+            PushLegend();
             try { Evaluated?.Invoke(); }
             catch (Exception ex) { Log.Warn($"[MarkerEngine] Evaluated handler failed: {ex.Message}"); }
         }
 
+        // ── Legend: selected counts + click to select ───────────────────────────
+
+        private static bool _legendViewOk;
+        private static Document _evaluatedDoc;                       // the document the last evaluation read
+        private static HashSet<string> _selectedKeys = new HashSet<string>(); // Revit selection as Hit keys
+
+        private static void PushLegend()
+        {
+            Dictionary<string, SetResult> results;
+            lock (_lock) results = _results;
+            ViolationOverlayController.UpdateLegend(BuildLegend(results, _legendViewOk));
+        }
+
         private static List<OverlayLegendRow> BuildLegend(Dictionary<string, SetResult> results, bool viewOk)
         {
-            if (!viewOk || !MarkerSetStore.ShowMarkers || !MarkerSetStore.ShowLegend) return null;
+            if (!viewOk || !MarkerSetStore.ShowMarkers) return null;
+            var sets = MarkerSetStore.AllSets.Where(s => s.Enabled && s.ShowLegend).ToList();
+            // Selected counts ("2/10") only while the selection includes something the legend lists.
+            bool showSelected = _selectedKeys.Count > 0 && sets.Any(set =>
+                results.TryGetValue(set.Key, out var r) && r.EntryKeys.Any(k => k != null && k.Overlaps(_selectedKeys)));
             var rows = new List<OverlayLegendRow>();
-            foreach (var set in MarkerSetStore.Sets.Where(s => s.Enabled))
+            foreach (var set in sets)
             {
-                if (!results.TryGetValue(set.Id, out var r) || r.Error != null || r.NotInView) continue;
-                rows.Add(new OverlayLegendRow { IsHeader = true, Label = set.Name });
+                if (!results.TryGetValue(set.Key, out var r) || r.Error != null || r.NotInView) continue;
+                var all = new HashSet<string>(r.EntryKeys.Where(k => k != null).SelectMany(k => k));
+                rows.Add(new OverlayLegendRow
+                {
+                    IsHeader = true, Label = set.Name, SetKey = set.Key, Entry = -1,
+                    Count = all.Count, Selected = showSelected ? all.Count(_selectedKeys.Contains) : -1,
+                });
                 for (int i = 0; i < set.Entries.Count; i++)
                 {
                     var e = set.Entries[i];
                     if (!e.Enabled) continue;
                     var c = ParseColor(e.Color);
+                    var keys = i < r.EntryKeys.Length ? r.EntryKeys[i] : null;
                     rows.Add(new OverlayLegendRow
                     {
                         Label = string.IsNullOrWhiteSpace(e.Label) ? DescribeMatch(e) : e.Label,
                         Count = i < r.EntryCounts.Length ? r.EntryCounts[i] : 0,
+                        Selected = showSelected && keys != null ? keys.Count(_selectedKeys.Contains) : -1,
                         R = c.R, G = c.G, B = c.B,
                         Icon = e.Icon,
                         Display = e.Display,
+                        SetKey = set.Key,
+                        Entry = i,
                     });
                 }
             }
             return rows.Count > 0 ? rows : null;
+        }
+
+        private static string KeyOf(Reference r) =>
+            r.LinkedElementId != null && r.LinkedElementId != ElementId.InvalidElementId
+                ? "l" + r.ElementId.GetIdValue() + ":" + r.LinkedElementId.GetIdValue()
+                : HostKey(r.ElementId);
+
+        private static void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            try
+            {
+                var keys = new HashSet<string>();
+                if (e.GetDocument() == _evaluatedDoc)
+                    foreach (var r in e.GetReferences()) keys.Add(KeyOf(r));
+                if (keys.SetEquals(_selectedKeys)) return;
+                _selectedKeys = keys;
+                PushLegend();
+            }
+            catch (Exception ex) { Log.Info($"[MarkerEngine] selection changed: {ex.Message}"); }
+        }
+
+        // Overlay thread: hand the click to the API context.
+        private static void OnLegendClicked(string setKey, int entry, LegendSelectMode mode) =>
+            OwnershipUiEvent.Run(app => SelectFromLegend(app, setKey, entry, mode));
+
+        /// <summary>
+        /// Selects the elements a legend row stands for (entry -1 = the whole set): Replace, or combined with the current
+        /// selection (Add = Ctrl, Intersect = Shift, Subtract = Alt). Linked elements are selected as link references.
+        /// </summary>
+        private static void SelectFromLegend(UIApplication app, string setKey, int entry, LegendSelectMode mode)
+        {
+            var uidoc = app.ActiveUIDocument;
+            var doc = uidoc?.Document;
+            if (doc == null || doc != _evaluatedDoc) return;
+            SetResult r;
+            lock (_lock) _results.TryGetValue(setKey ?? "", out r);
+            if (r == null) return;
+            var rowKeys = entry < 0
+                ? new HashSet<string>(r.EntryKeys.Where(k => k != null).SelectMany(k => k))
+                : entry < r.EntryKeys.Length && r.EntryKeys[entry] != null ? r.EntryKeys[entry] : new HashSet<string>();
+
+            // Current selection, keeping the references themselves for anything the legend doesn't list.
+            var current = new Dictionary<string, Reference>();
+            foreach (var reference in uidoc.Selection.GetReferences())
+                current[KeyOf(reference)] = reference;
+
+            var wanted = new HashSet<string>();
+            switch (mode)
+            {
+                case LegendSelectMode.Add:       wanted.UnionWith(current.Keys); wanted.UnionWith(rowKeys); break;
+                case LegendSelectMode.Intersect: wanted.UnionWith(current.Keys.Where(rowKeys.Contains)); break;
+                case LegendSelectMode.Subtract:  wanted.UnionWith(current.Keys.Where(k => !rowKeys.Contains(k))); break;
+                default:                         wanted.UnionWith(rowKeys); break;
+            }
+
+            var refs = new List<Reference>();
+            var links = new Dictionary<long, RevitLinkInstance>();
+            bool anyLinked = false;
+            foreach (string key in wanted)
+            {
+                if (current.TryGetValue(key, out var existing)) { refs.Add(existing); anyLinked |= key[0] == 'l'; continue; }
+                var reference = ReferenceFor(doc, key, links);
+                if (reference == null) continue;
+                refs.Add(reference);
+                anyLinked |= key[0] == 'l';
+            }
+
+            if (anyLinked) uidoc.Selection.SetReferences(refs);
+            else uidoc.Selection.SetElementIds(refs.Select(x => x.ElementId).ToList());
+            Log.Info($"[MarkerEngine] legend {mode} '{setKey}' entry {entry}: {rowKeys.Count} listed, {refs.Count} now selected.");
+        }
+
+        private static Reference ReferenceFor(Document doc, string key, Dictionary<long, RevitLinkInstance> links)
+        {
+            try
+            {
+                if (key.StartsWith("h:", StringComparison.Ordinal))
+                {
+                    var el = doc.GetElement(RevitExtensions.CreateId(long.Parse(key.Substring(2))));
+                    return el != null ? new Reference(el) : null;
+                }
+                int colon = key.IndexOf(':');
+                if (key[0] != 'l' || colon < 2) return null;
+                long instId = long.Parse(key.Substring(1, colon - 1));
+                if (!links.TryGetValue(instId, out var inst))
+                    links[instId] = inst = doc.GetElement(RevitExtensions.CreateId(instId)) as RevitLinkInstance;
+                var linked = inst?.GetLinkDocument()?.GetElement(RevitExtensions.CreateId(long.Parse(key.Substring(colon + 1))));
+                return linked != null ? new Reference(linked).CreateLinkReference(inst) : null;
+            }
+            catch (Exception ex)
+            {
+                Log.Info($"[MarkerEngine] can't select {key}: {ex.Message}");
+                return null;
+            }
         }
 
         internal static string DescribeMatch(MarkerSet.Entry e)

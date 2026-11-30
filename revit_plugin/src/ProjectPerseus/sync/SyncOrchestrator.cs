@@ -174,6 +174,7 @@ namespace ProjectPerseus.sync
             if (!config.FeatureSwitches.IsOff("ids")) ids.IdRulesCache.LoadAsync(docGuid, _config.BaseUrl);
             collections.CollectionsCache.LoadAsync(docGuid, _config.BaseUrl);
             naming.ParameterNames.LoadAsync(docGuid, _config.BaseUrl);
+            if (!config.FeatureSwitches.IsOff("markers")) markers.MarkerSetStore.ModelOpened(docGuid);
         }
 
         // Opened documents still waiting for their model GUID (see OnDocumentOpened). Main thread only.
@@ -219,6 +220,7 @@ namespace ProjectPerseus.sync
                 ids.IdRulesCache.Remove(closingGuid);
                 collections.CollectionsCache.Remove(closingGuid);
                 naming.ParameterNames.Remove(closingGuid);
+                markers.MarkerSetStore.ModelClosed(closingGuid);
             }
         }
 

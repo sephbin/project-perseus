@@ -45,7 +45,7 @@ namespace ProjectPerseus
             if (!config.FeatureSwitches.IsOff("highlights")) Step("violation highlight", violations.ViolationHighlightController.Initialize);
             if (!config.FeatureSwitches.IsOff("highlights")) Step("change highlight", federator.ChangeHighlightController.Initialize);
             if (!config.FeatureSwitches.IsOff("ownership")) Step("ownership", () => ownership.OwnershipTracker.Subscribe(application));
-            if (!config.FeatureSwitches.IsOff("markers")) Step("markers", () => markers.MarkerEngine.Subscribe(application));
+            if (!config.FeatureSwitches.IsOff("markers")) Step("markers", () => { markers.MarkerSetStore.Initialize(); markers.MarkerEngine.Subscribe(application); });
             if (!config.FeatureSwitches.IsOff("federator")) Step("federator", () => federator.FederatorController.Subscribe(application));
             Step("ribbon", () => AddRibbonPanel(application));
             Step("icons", () => ThemeIconManager.Initialize(application));

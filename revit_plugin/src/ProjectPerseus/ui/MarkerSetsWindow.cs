@@ -18,9 +18,10 @@ using ProjectPerseus.queue;
 namespace ProjectPerseus.ui
 {
     /// <summary>
-    /// Modeless "Parameter Markers" panel: the library of marker sets on the left, the selected set's query
-    /// (categories + filter), parameter and legend on the right. Edits apply live (debounced): the set is saved to
-    /// MarkerSetStore, which makes MarkerEngine re-evaluate the view. Model reads (parameter names, distinct values)
+    /// Modeless "Parameter Markers" panel: the user's own marker sets and the published ones (server-wide, project,
+    /// this model) on the left, the selected set's query (categories + filter), parameter and legend on the right.
+    /// Edits to own sets apply live (debounced): the set is saved to MarkerSetStore (this computer + the server), which
+    /// makes MarkerEngine re-evaluate the view. Published sets are read-only: Edit a copy, then Publish replaces them. Model reads (parameter names, distinct values)
     /// run through queue/OwnershipUiEvent, the plugin's general "run this in an API context" event.
     /// </summary>
     internal class MarkerSetsWindow : Window
@@ -69,9 +70,13 @@ namespace ProjectPerseus.ui
         private readonly ListBox _viewList;
         private readonly TextBlock _viewsSummary;
 
-        private readonly CheckBox _showMarkers, _showLegend;
+        private readonly CheckBox _showMarkers, _showInLegend;
+        private readonly TextBlock _publishInfo, _footerNote;
+        private readonly Button _publishButton, _copyButton, _unpublishButton, _deleteButton, _duplicateButton;
+        private bool _busy;
         private readonly ListBox _setList;
         private readonly StackPanel _editor;
+        private DockPanel _editorPanel;
         private readonly TextBlock _emptyEditor;
         private readonly TextBox _name, _categorySearch, _filter;
         private readonly CheckBox _includeLinks;
@@ -142,22 +147,28 @@ namespace ProjectPerseus.ui
             // ── Left: library ──
             var left = new DockPanel();
             var toggles = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
-            _showMarkers = new CheckBox { Content = "Show markers", IsChecked = MarkerSetStore.ShowMarkers, FontWeight = FontWeights.SemiBold };
-            _showLegend = new CheckBox { Content = "Show legend on the view", IsChecked = MarkerSetStore.ShowLegend, Margin = new Thickness(0, 4, 0, 0) };
+            _showMarkers = new CheckBox
+            {
+                Content = "Show markers", IsChecked = MarkerSetStore.ShowMarkers, FontWeight = FontWeights.SemiBold,
+                ToolTip = "Master switch for all marker sets (also the eye in Revit's status bar).",
+            };
             _showMarkers.Click += (s, e) => MarkerSetStore.ShowMarkers = _showMarkers.IsChecked == true;
-            _showLegend.Click += (s, e) => MarkerSetStore.ShowLegend = _showLegend.IsChecked == true;
             toggles.Children.Add(_showMarkers);
-            toggles.Children.Add(_showLegend);
             DockPanel.SetDock(toggles, Dock.Top);
             left.Children.Add(toggles);
 
             var libButtons = new UniformGrid { Columns = 3, Margin = new Thickness(0, 8, 0, 0) };
             libButtons.Children.Add(MakeButton("New", (s, e) => NewSet()));
-            libButtons.Children.Add(MakeButton("Duplicate", (s, e) => DuplicateSet()));
-            libButtons.Children.Add(MakeButton("Delete", (s, e) => DeleteSet()));
-            var fileButtons = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 0) };
+            _duplicateButton = MakeButton("Duplicate", (s, e) => DuplicateSet());
+            libButtons.Children.Add(_duplicateButton);
+            _deleteButton = MakeButton("Delete", (s, e) => DeleteSet());
+            libButtons.Children.Add(_deleteButton);
+            var fileButtons = new UniformGrid { Columns = 3, Margin = new Thickness(0, 4, 0, 0) };
             fileButtons.Children.Add(MakeButton("Import…", (s, e) => ImportSets()));
             fileButtons.Children.Add(MakeButton("Export…", (s, e) => ExportSets()));
+            var refresh = MakeButton("Refresh", (s, e) => { MarkerSetStore.Refresh(); _footerNote.Text = "Refreshing from the server…"; });
+            refresh.ToolTip = "Re-read published sets and your own sets from the Perseus server.";
+            fileButtons.Children.Add(refresh);
             var bottomLeft = new StackPanel();
             bottomLeft.Children.Add(libButtons);
             bottomLeft.Children.Add(fileButtons);
@@ -165,7 +176,11 @@ namespace ProjectPerseus.ui
             left.Children.Add(bottomLeft);
 
             _setList = new ListBox { BorderBrush = Line };
-            _setList.SelectionChanged += (s, e) => SelectSet((_setList.SelectedItem as ListBoxItem)?.Tag as MarkerSet);
+            _setList.SelectionChanged += (s, e) =>
+            {
+                if (_setList.SelectedItem is ListBoxItem item && item.Tag is MarkerSet picked) SelectSet(picked);
+                else if (_setList.SelectedItem != null) _setList.SelectedItem = null; // a group heading
+            };
             left.Children.Add(_setList);
             Grid.SetColumn(left, 0);
             root.Children.Add(left);
@@ -331,14 +346,48 @@ namespace ProjectPerseus.ui
             _viewStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
             _editor.Children.Add(_viewStatus);
 
-            var editorHost = new Grid();
-            editorHost.Children.Add(new ScrollViewer
+            var setBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var barButtons = new StackPanel { Orientation = Orientation.Horizontal };
+            _publishButton = MakeButton("Publish…", (s, e) => PublishSet());
+            _publishButton.ToolTip = "Share this set: with this model, every model in its project, or every model on the server.";
+            _copyButton = MakeButton("Edit a copy", (s, e) => CopyPublished());
+            _copyButton.ToolTip = "Make your own editable copy. Publishing the copy again replaces this published set.";
+            _unpublishButton = MakeButton("Unpublish", (s, e) => UnpublishSet());
+            _unpublishButton.ToolTip = "Remove this published set for everyone (its publisher or an editor only).";
+            barButtons.Children.Add(_publishButton);
+            barButtons.Children.Add(_copyButton);
+            barButtons.Children.Add(_unpublishButton);
+            DockPanel.SetDock(barButtons, Dock.Right);
+            setBar.Children.Add(barButtons);
+            _showInLegend = new CheckBox
+            {
+                Content = "Show in the legend", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0),
+                ToolTip = "List this set's entries in the legend over the view.",
+            };
+            _showInLegend.Click += (s, e) =>
+            {
+                if (_set == null || _loading) return;
+                _set.ShowLegend = _showInLegend.IsChecked == true;
+                MarkerSetStore.NotifyChanged();
+            };
+            DockPanel.SetDock(_showInLegend, Dock.Left);
+            setBar.Children.Add(_showInLegend);
+            _publishInfo = new TextBlock { Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            setBar.Children.Add(_publishInfo);
+
+            var editorPanel = new DockPanel();
+            DockPanel.SetDock(setBar, Dock.Top);
+            editorPanel.Children.Add(setBar);
+            editorPanel.Children.Add(new ScrollViewer
             {
                 Content = _editor,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Padding = new Thickness(0, 0, 6, 0),
             });
+            _editorPanel = editorPanel;
+            var editorHost = new Grid();
+            editorHost.Children.Add(editorPanel);
             editorHost.Children.Add(_emptyEditor);
             Grid.SetColumn(editorHost, 2);
             root.Children.Add(editorHost);
@@ -349,12 +398,14 @@ namespace ProjectPerseus.ui
             close.MinWidth = 80;
             DockPanel.SetDock(close, Dock.Right);
             footer.Children.Add(close);
-            footer.Children.Add(new TextBlock
+            _footerNote = new TextBlock
             {
-                Text = "Changes apply as you edit. Sets are saved on this computer; use Export/Import to share them.",
                 Foreground = Muted,
                 VerticalAlignment = VerticalAlignment.Center,
-            });
+                TextWrapping = TextWrapping.Wrap,
+            };
+            footer.Children.Add(_footerNote);
+            ShowServerNote();
             Grid.SetRow(footer, 1);
             Grid.SetColumnSpan(footer, 3);
             root.Children.Add(footer);
@@ -364,16 +415,21 @@ namespace ProjectPerseus.ui
             _applyTimer.Tick += (s, e) => { _applyTimer.Stop(); MarkerSetStore.NotifyChanged(); };
             _inspectTimer.Tick += (s, e) => { _inspectTimer.Stop(); RequestInspection(); };
             MarkerEngine.Evaluated += OnEvaluated;
+            MarkerSetStore.Reloaded += OnStoreReloaded;
+            MarkerSetStore.Changed += OnStoreChanged;
             Closed += (s, e) =>
             {
                 if (_applyTimer.IsEnabled) { _applyTimer.Stop(); MarkerSetStore.NotifyChanged(); }
                 _inspectTimer.Stop();
                 MarkerEngine.Evaluated -= OnEvaluated;
+                MarkerSetStore.Reloaded -= OnStoreReloaded;
+                MarkerSetStore.Changed -= OnStoreChanged;
                 Instance = null;
             };
 
             FillSetList();
-            if (_setList.Items.Count > 0) _setList.SelectedIndex = 0;
+            int firstSet = FirstSetIndex();
+            if (firstSet >= 0) _setList.SelectedIndex = firstSet;
             else SelectSet(null);
         }
 
@@ -382,14 +438,84 @@ namespace ProjectPerseus.ui
         private void FillSetList()
         {
             var selected = _set;
+            string selectedKey = selected?.Key;
             _setList.Items.Clear();
-            foreach (var set in MarkerSetStore.Sets)
+            ListBoxItem pick = null;
+            void AddHeading(string text, string tip)
+            {
+                _setList.Items.Add(new ListBoxItem
+                {
+                    Content = new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Foreground = Muted, FontSize = 11 },
+                    Focusable = false, IsHitTestVisible = false, Padding = new Thickness(2, 6, 2, 2), ToolTip = tip,
+                });
+            }
+            void AddSet(MarkerSet set)
             {
                 var item = new ListBoxItem { Tag = set, Padding = new Thickness(4, 3, 4, 3) };
                 item.Content = BuildListItemContent(set);
                 _setList.Items.Add(item);
-                if (set == selected) item.IsSelected = true;
+                if (set == selected || (pick == null && set.Key == selectedKey)) pick = item;
             }
+            AddHeading("MY SETS", "Your own sets: saved on this computer and on the Perseus server.");
+            foreach (var set in MarkerSetStore.Sets) AddSet(set);
+            var published = MarkerSetStore.Published;
+            if (published.Count > 0)
+            {
+                AddHeading("PUBLISHED", "Sets shared by others (or you): switch them on to use them.");
+                foreach (var set in published.OrderBy(x => ScopeOrder(x)).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+                    AddSet(set);
+            }
+            if (pick != null) pick.IsSelected = true;
+        }
+
+        private static int ScopeOrder(MarkerSet set)
+        {
+            switch (set.Published?.Scope)
+            {
+                case "source": return 0;
+                case "project": return 1;
+                default: return 2;
+            }
+        }
+
+        private int FirstSetIndex()
+        {
+            for (int i = 0; i < _setList.Items.Count; i++)
+                if ((_setList.Items[i] as ListBoxItem)?.Tag is MarkerSet) return i;
+            return -1;
+        }
+
+        // The store replaced its lists (server load, publish, unpublish): show them, keeping the selection by key.
+        private void OnStoreReloaded()
+        {
+            try
+            {
+                string key = _set?.Key;
+                var again = key == null ? null : MarkerSetStore.AllSets.FirstOrDefault(x => x.Key == key);
+                if (again != _set) { _set = again; }
+                FillSetList();
+                if (_setList.SelectedItem == null)
+                {
+                    int first = FirstSetIndex();
+                    if (first >= 0) _setList.SelectedIndex = first; else SelectSet(null);
+                }
+                ShowServerNote();
+            }
+            catch (Exception ex) { Log.Warn($"[MarkerSetsWindow] reload failed: {ex.Message}"); }
+        }
+
+        private void OnStoreChanged()
+        {
+            if (_showMarkers.IsChecked != MarkerSetStore.ShowMarkers) _showMarkers.IsChecked = MarkerSetStore.ShowMarkers;
+            if (!_busy) ShowServerNote();
+        }
+
+        private void ShowServerNote()
+        {
+            string note = MarkerSetStore.ServerNote;
+            _footerNote.Foreground = note.Length > 0 ? ErrorBrush : Muted;
+            _footerNote.Text = note.Length > 0 ? note
+                : "Changes apply as you edit. Your sets are saved on this computer and on the Perseus server, so they follow you; Publish shares a set with others.";
         }
 
         private UIElement BuildListItemContent(MarkerSet set)
@@ -408,7 +534,28 @@ namespace ProjectPerseus.ui
                 });
             }
             row.Children.Add(new TextBlock { Text = set.Name, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            string scope = set.IsPublished ? set.Published.ScopeName
+                         : MarkerSetStore.PublishedCopiesOf(set).Count > 0 ? "published" : null;
+            if (scope != null)
+                row.Children.Add(new Border
+                {
+                    Background = Frozen(Color.FromRgb(0xEE, 0xF0, 0xF5)), CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock { Text = scope, FontSize = 10, Foreground = Muted },
+                    ToolTip = set.IsPublished ? DescribePublished(set) : "You've published this set.",
+                });
             return row;
+        }
+
+        private static string DescribePublished(MarkerSet set)
+        {
+            var p = set.Published;
+            string where = p.Scope == "server" ? "every model on this server"
+                         : p.Scope == "project" ? $"every model in {(string.IsNullOrEmpty(p.Where) ? "the project" : p.Where)}"
+                         : $"this model{(string.IsNullOrEmpty(p.Where) ? "" : " (" + p.Where + ")")}";
+            string by = string.IsNullOrEmpty(p.PublishedBy) ? "" : $" by {p.PublishedBy}";
+            string when = DateTime.TryParse(p.UpdatedAt, out var t) ? $", {t.ToLocalTime():d MMM yyyy}" : "";
+            return $"Published{by} for {where}{when}.";
         }
 
         private void RefreshListItem(MarkerSet set)
@@ -432,7 +579,9 @@ namespace ProjectPerseus.ui
         private void DuplicateSet()
         {
             if (_set == null) return;
+            if (_set.IsPublished) { CopyPublished(); return; }
             var copy = _set.Clone();
+            copy.PublishedId = "";
             copy.Name = _set.Name + " (copy)";
             MarkerSetStore.Add(copy);
             _set = copy;
@@ -442,6 +591,7 @@ namespace ProjectPerseus.ui
         private void DeleteSet()
         {
             if (_set == null) return;
+            if (_set.IsPublished) { UnpublishSet(); return; }
             if (MessageBox.Show(this, $"Delete the marker set \"{_set.Name}\"?", "Perseus — Parameter Markers",
                                 MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             int index = _setList.SelectedIndex;
@@ -449,7 +599,96 @@ namespace ProjectPerseus.ui
             _set = null;
             FillSetList();
             if (_setList.Items.Count > 0) _setList.SelectedIndex = Math.Min(index, _setList.Items.Count - 1);
-            else SelectSet(null);
+            if (!(_setList.SelectedItem is ListBoxItem li && li.Tag is MarkerSet))
+            {
+                int first = FirstSetIndex();
+                if (first >= 0) _setList.SelectedIndex = first; else SelectSet(null);
+            }
+        }
+
+        // ── Publishing ──
+
+        private void CopyPublished()
+        {
+            if (_set == null || !_set.IsPublished) return;
+            var copy = MarkerSetStore.CopyToPrivate(_set);
+            _set = copy;
+            FillSetList();
+        }
+
+        private void PublishSet()
+        {
+            if (_set == null || _set.IsPublished || _busy) return;
+            if (_applyTimer.IsEnabled) { _applyTimer.Stop(); MarkerSetStore.NotifyChanged(); }
+            string source = MarkerSetStore.ActiveSource;
+            var copies = MarkerSetStore.PublishedCopiesOf(_set);
+            string scope = MarkerPublishDialog.Ask(this, _set.Name, source.Length > 0, copies.Select(c => c.Published.Scope).ToList());
+            if (scope == null) return;
+            var set = _set;
+            RunServerAction($"Publishing \"{set.Name}\"…", status => MarkerSetStore.Publish(set, scope, source, status),
+                            $"Published \"{set.Name}\".");
+        }
+
+        private void UnpublishSet()
+        {
+            if (_set == null || !_set.IsPublished || _busy) return;
+            if (MessageBox.Show(this, $"Unpublish \"{_set.Name}\"?\n\n{DescribePublished(_set)}\nOther users will no longer see it.",
+                                "Perseus — Parameter Markers", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            var set = _set;
+            string source = MarkerSetStore.ActiveSource;
+            RunServerAction($"Unpublishing \"{set.Name}\"…", status => MarkerSetStore.Unpublish(set, source, status),
+                            $"Unpublished \"{set.Name}\".");
+        }
+
+        // Runs a publish / unpublish on the thread pool (it may wait for browser authorisation); status in the footer.
+        private void RunServerAction(string starting, Func<Action<string, bool>, string> action, string done)
+        {
+            _busy = true;
+            UpdateSetBar();
+            _footerNote.Foreground = Muted;
+            _footerNote.Text = starting;
+            Action<string, bool> status = (text, isError) => Dispatcher.BeginInvoke((Action)(() =>
+            {
+                _footerNote.Foreground = isError ? ErrorBrush : Muted;
+                _footerNote.Text = text;
+            }));
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                string error;
+                try { error = action(status); }
+                catch (Exception ex) { error = ex.Message; }
+                Dispatcher.BeginInvoke((Action)(() =>
+                {
+                    _busy = false;
+                    UpdateSetBar();
+                    _footerNote.Foreground = error == null ? Muted : ErrorBrush;
+                    _footerNote.Text = error == null ? done : error;
+                    if (error != null)
+                        MessageBox.Show(this, error, "Perseus — Parameter Markers", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }));
+            });
+        }
+
+        private void UpdateSetBar()
+        {
+            bool has = _set != null;
+            bool published = has && _set.IsPublished;
+            _publishButton.Visibility = has && !published ? Visibility.Visible : Visibility.Collapsed;
+            _copyButton.Visibility = published ? Visibility.Visible : Visibility.Collapsed;
+            _unpublishButton.Visibility = published ? Visibility.Visible : Visibility.Collapsed;
+            _publishButton.IsEnabled = _copyButton.IsEnabled = _unpublishButton.IsEnabled = !_busy;
+            _deleteButton.Content = published ? "Unpublish" : "Delete";
+            _duplicateButton.Content = published ? "Edit a copy" : "Duplicate";
+            if (!has) { _publishInfo.Text = ""; return; }
+            if (published)
+            {
+                _publishInfo.Text = DescribePublished(_set) + " Read-only: edit a copy to change it.";
+                return;
+            }
+            var copies = MarkerSetStore.PublishedCopiesOf(_set);
+            _publishButton.Content = copies.Count > 0 ? "Update published…" : "Publish…";
+            _publishInfo.Text = copies.Count == 0 ? "Only you see this set."
+                : "Published: " + string.Join("; ", copies.Select(c => c.Published.ScopeName)) + ". Publish again to update it.";
         }
 
         private void ImportSets()
@@ -511,12 +750,15 @@ namespace ProjectPerseus.ui
             _selected.Clear();
             _anchor = null;
             _emptyEditor.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
-            _editor.Visibility = set == null ? Visibility.Collapsed : Visibility.Visible;
+            _editorPanel.Visibility = set == null ? Visibility.Collapsed : Visibility.Visible;
+            UpdateSetBar();
             if (set == null) return;
+            _editor.IsEnabled = !set.IsPublished; // published sets: read-only (Edit a copy)
 
             _loading = true;
             try
             {
+                _showInLegend.IsChecked = set.ShowLegend;
                 _name.Text = set.Name;
                 _filter.Text = set.Filter;
                 _includeLinks.IsChecked = set.IncludeLinks;
@@ -1240,7 +1482,7 @@ namespace ProjectPerseus.ui
 
         private void UpdateEntryCounts()
         {
-            var r = _set == null ? null : MarkerEngine.GetResult(_set.Id);
+            var r = _set == null ? null : MarkerEngine.GetResult(_set.Key);
             for (int i = 0; i < _entryCounts.Count; i++)
                 _entryCounts[i].Text = r != null && r.Error == null && i < r.EntryCounts.Length ? r.EntryCounts[i].ToString("N0") : "–";
         }
@@ -1251,9 +1493,9 @@ namespace ProjectPerseus.ui
             _viewStatus.Foreground = Muted;
             string note = MarkerEngine.ViewNote;
             if (!_set.Enabled) { _viewStatus.Text = "This set is switched off (tick it in the list to show it)."; return; }
-            if (note != null && MarkerEngine.GetResult(_set.Id) == null) { _viewStatus.Text = note; return; }
+            if (note != null && MarkerEngine.GetResult(_set.Key) == null) { _viewStatus.Text = note; return; }
 
-            var r = MarkerEngine.GetResult(_set.Id);
+            var r = MarkerEngine.GetResult(_set.Key);
             if (r == null) { _viewStatus.Text = ""; return; }
             if (r.Error != null) { _viewStatus.Text = r.Error; _viewStatus.Foreground = ErrorBrush; return; }
             if (r.NotInView) { _viewStatus.Text = "Not shown in this view (see Which views)."; return; }

@@ -88,11 +88,35 @@ namespace ProjectPerseus.ui
             _pill.Background = hovering ? _hover : _fill;
         }
 
+        private System.Windows.Shapes.Path _icon;
+        private Geometry _iconGeometry;
+
+        /// <summary>Shows a white stroked glyph (14 x 10 px box) instead of text, e.g. the markers eye.</summary>
+        internal void SetIcon(Geometry glyph, string tooltip)
+        {
+            ToolTip = tooltip;
+            if (ReferenceEquals(_iconGeometry, glyph) && _pill.Child == _icon) return;
+            _iconGeometry = glyph;
+            if (_icon == null)
+                _icon = new System.Windows.Shapes.Path
+                {
+                    Stroke = Brushes.White, StrokeThickness = 1.4, Width = 16, Height = 11, Stretch = Stretch.Uniform,
+                    StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+                    VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+                };
+            _icon.Data = glyph;
+            _pill.Child = _icon;
+            _pill.Measure(new Size(double.PositiveInfinity, PillHeight));
+            Width = Math.Max(PillHeight, Math.Ceiling(_pill.DesiredSize.Width));
+            Height = PillHeight;
+        }
+
         /// <summary>Sets the text and tooltip and resizes the window to fit the text exactly.</summary>
         internal void SetContent(string text, string tooltip)
         {
             ToolTip = tooltip;
-            if (_text.Text == text && Width > PillHeight) return;
+            if (_pill.Child != _text) _pill.Child = _text;
+            else if (_text.Text == text && Width > PillHeight) return;
             _text.Text = text;
             _pill.Measure(new Size(double.PositiveInfinity, PillHeight));
             Width = Math.Max(PillHeight, Math.Ceiling(_pill.DesiredSize.Width));
