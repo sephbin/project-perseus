@@ -317,7 +317,10 @@ namespace ProjectPerseus.ids
             foreach (Parameter p in related.Parameters)
             {
                 string name = p.Definition?.Name;
-                if (string.IsNullOrEmpty(name) || IsStorageParameter(name, hidden)) continue;
+                if (string.IsNullOrEmpty(name)) continue;
+                // An override parameter that is also an ordinary parameter (Messaging Override): hidden only while it
+                // holds override JSON (a sign pack); plain text on a single sign is its value.
+                if (IsStorageParameter(name, hidden) && !(IsOverrideName(name) && !HoldsJson(p))) continue;
                 // Same-named parameters (family + project / replaced Perseus parameter): a value beats an empty copy.
                 if (values.TryGetValue(name, out var had) && !(had == null || had is string hs && hs.Length == 0)) continue;
                 try { values[name] = TemplateValue(p); }
@@ -345,13 +348,25 @@ namespace ProjectPerseus.ids
                         if (!string.IsNullOrEmpty(members)) (c.OnType ? types : instances).Add(members);
                         if (!_overrideNames.TryGetValue(c.Name, out var on))
                             _overrideNames[c.Name] = on = collections.CollectionStore.OverrideName(_doc, c);
-                        if (!string.IsNullOrEmpty(on)) instances.Add(on);
+                        if (!string.IsNullOrEmpty(on)) { instances.Add(on); _overrideStorage.Add(on); }
                     }
                     catch { /* names unavailable: nothing hidden for this collection */ }
                 }
                 _storageNames = new[] { instances, types };
             }
             return _storageNames[onType ? 1 : 0];
+        }
+
+        private readonly HashSet<string> _overrideStorage = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private bool IsOverrideName(string name) => _overrideStorage.Contains(name);
+
+        // Override storage is a JSON object ({"1": {...}}); anything else typed into the parameter is a plain value.
+        private static bool HoldsJson(Parameter p)
+        {
+            if (p.StorageType != StorageType.String) return false;
+            string text = (p.AsString() ?? "").TrimStart();
+            return text.StartsWith("{", StringComparison.Ordinal);
         }
 
         private static bool IsStorageParameter(string name, List<string> hidden)
