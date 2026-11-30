@@ -35,6 +35,8 @@ namespace ProjectPerseus.util
     ///   {{ s.Message | render }} renders a member value that is itself a template for the element being filled in
     ///   (RenderNested): a sign type's Message "Room {{ Room.Number }}" gives each door its own room number.
     ///   A bare name ({{ Mark }}, {{ Messaging_Override }}) = the element's parameter, else its type's (first with a value).
+    ///   In text rendered from a member, Element.X also reads that slot's instance override first (X is both an ordinary
+    ///   parameter and a collection override field). Empty text is false in {% if %} (Jinja), unlike plain Liquid.
     /// </summary>
     public sealed class JinjaTemplate
     {
@@ -221,7 +223,12 @@ namespace ProjectPerseus.util
                 foreach (var name in Objects)
                 {
                     var handle = source.Related(element, name);
-                    if (handle != null) Put(globals, name, new LazyObject(source, handle, 1));
+                    if (handle == null) continue;
+                    // Text rendered from a member: Element.X reads that slot's instance override first, like a bare
+                    // name (the same template then works on a single sign, where X is an ordinary parameter, and in a pack).
+                    var obj = new LazyObject(source, handle, 1);
+                    if (member != null && name == "Element") member.ApplyOverridesTo(obj);
+                    Put(globals, name, obj);
                 }
                 var context = new Context { StrictVariables = false, LoopLimit = 1000, RecursiveLimit = 50 };
                 context.PushGlobal(globals);
@@ -413,6 +420,12 @@ namespace ProjectPerseus.util
             protected override bool IsMemberField(string member) =>
                 Fields.Contains(member, StringComparer.OrdinalIgnoreCase);
 
+            /// <summary>Puts this slot's instance overrides on top of <paramref name="target"/>'s parameters (Element in member text).</summary>
+            public void ApplyOverridesTo(ScriptObject target)
+            {
+                foreach (var k in _overrides.Keys.ToList()) Set(target, k, _overrides[k]);
+            }
+
             /// <summary>This slot's instance override of a field (any spelling: "Messaging Override", Messaging_Override).</summary>
             public bool TryGetOverride(string name, out object value)
             {
@@ -460,6 +473,11 @@ namespace ProjectPerseus.util
                 value is LazyObject o ? o.Display ?? "" :
                 value is MemberList l ? l.ToString() :
                 base.ObjectToString(value, nested);
+
+            // Jinja truthiness: an empty text is false ({% if Element.Messaging_Override %} with nothing in it). Liquid
+            // alone treats "" as true.
+            public override bool ToBool(SourceSpan span, object value) =>
+                value is string s ? s.Length > 0 : base.ToBool(span, value);
         }
 
         // Name as given, its SafeName and the SafeName in lower case; the first parameter to claim a name keeps it.

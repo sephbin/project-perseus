@@ -377,6 +377,32 @@ namespace ProjectPerseusTests
         }
 
         [TestMethod]
+        public void JinjaTemplates_ElementParameterAlsoReadsSlotOverride()
+        {
+            // "Messaging Override" is an ordinary parameter AND a collection override field: Element.Messaging_Override
+            // works on a single sign (its parameter) and in a pack (the slot override). Empty text is false in {% if %}.
+            const string tpl = "Exit{% if Element.Messaging_Override %}, {{ Element.Messaging_Override }}{% endif %}";
+            var m = PackModel();
+            m.Params["st07"]["Message"] = tpl;
+            m.Params["packinst"]["Messaging Override"] = "";
+            var loop = JinjaTemplate.Parse("{% for s in Signs %}{{ s.Message | render }}{% unless forloop.last %} / {% endunless %}{% endfor %}", out string err);
+            Assert.IsNotNull(loop, err);
+            Assert.IsTrue(loop.TryRender(m, "packinst", null, out string result, out err), err);
+            Assert.AreEqual("Exit / Plant Room 3", result);
+            m.Many["packinst|Signs"][0].Overrides = new System.Collections.Generic.Dictionary<string, string> { ["Messaging Override"] = "Level 3" };
+            Assert.IsTrue(loop.TryRender(m, "packinst", null, out result, out err), err);
+            Assert.AreEqual("Exit, Level 3 / Plant Room 3", result);
+
+            // Directly on one element: its own parameter.
+            var direct = JinjaTemplate.Parse(tpl, out err);
+            Assert.IsTrue(direct.TryRender(m, "packinst", null, out result, out err), err);
+            Assert.AreEqual("Exit", result);
+            m.Params["packinst"]["Messaging Override"] = "Hello";
+            Assert.IsTrue(direct.TryRender(m, "packinst", null, out result, out err), err);
+            Assert.AreEqual("Exit, Hello", result);
+        }
+
+        [TestMethod]
         public void JinjaTemplates_RenderWithSafeNames()
         {
             Assert.AreEqual("Door_Tag_Room_Number", JinjaTemplate.SafeName("Door Tag Room Number"));
