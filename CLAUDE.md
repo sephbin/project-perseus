@@ -549,7 +549,7 @@ ProjectPerseus/
 │   │                             Ctrl/Shift multi-select (colour/icon/display/parameter/match edits apply to all selected): colour dialog, icon menu, match, value
 │   │                             with distinct-value suggestions, label, in-view count; Auto-fill from values). Live apply
 │   │                             (400 ms debounce -> MarkerSetStore.NotifyChanged). Model reads via OwnershipUiEvent.
-│   │                             List = MY SETS + PUBLISHED (scope chip). Set bar: Show in the legend (per set), Publish… / Update
+│   │                             List = MY SETS + one foldable heading per publish scope (This model / Project / Server-wide; server-wide folded by default, kept per session). Set bar: Show in the legend (per set), Publish… / Update
 │   │                             published… (ui/MarkerPublishDialog, PairingSession on a Task), published sets read-only (editor
 │   │                             disabled): Edit a copy / Unpublish. Refresh re-reads the server; footer shows MarkerSetStore.ServerNote.
 │   ├── ViolationListForm.cs      NEW (2026-08-24). Modeless WinForms form (System.Windows.Forms.Form).

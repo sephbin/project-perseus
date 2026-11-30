@@ -435,19 +435,42 @@ namespace ProjectPerseus.ui
 
         // ── Library ──
 
+        // Collapsed set-list groups ("mine", "source", "project", "server"), kept for the Revit session. Server-wide starts
+        // collapsed (often long and rarely edited); the rest start expanded.
+        private static readonly HashSet<string> CollapsedGroups = new HashSet<string> { "server" };
+
+        private class GroupHeading
+        {
+            public string Key;
+            public TextBlock Chevron;
+        }
+
+        private static string GroupOf(MarkerSet set)
+        {
+            if (!set.IsPublished) return "mine";
+            switch (ScopeOrder(set)) { case 0: return "source"; case 1: return "project"; default: return "server"; }
+        }
+
         private void FillSetList()
         {
             var selected = _set;
             string selectedKey = selected?.Key;
             _setList.Items.Clear();
             ListBoxItem pick = null;
-            void AddHeading(string text, string tip)
+            void AddHeading(string key, string text, int count, string tip)
             {
-                _setList.Items.Add(new ListBoxItem
+                var chevron = new TextBlock { Width = 12, Foreground = Muted, FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                row.Children.Add(chevron);
+                row.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Foreground = Muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(new TextBlock { Text = $"  {count}", Foreground = Muted, FontSize = 10, VerticalAlignment = VerticalAlignment.Center });
+                var heading = new ListBoxItem
                 {
-                    Content = new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Foreground = Muted, FontSize = 11 },
-                    Focusable = false, IsHitTestVisible = false, Padding = new Thickness(2, 6, 2, 2), ToolTip = tip,
-                });
+                    Content = row, Focusable = false, Padding = new Thickness(2, 6, 2, 2), Cursor = Cursors.Hand,
+                    ToolTip = tip + "\nClick to show or hide.", Tag = new GroupHeading { Key = key, Chevron = chevron },
+                };
+                heading.PreviewMouseLeftButtonDown += (s, e) => { e.Handled = true; ToggleGroup(key); };
+                _setList.Items.Add(heading);
             }
             void AddSet(MarkerSet set)
             {
@@ -456,16 +479,43 @@ namespace ProjectPerseus.ui
                 _setList.Items.Add(item);
                 if (set == selected || (pick == null && set.Key == selectedKey)) pick = item;
             }
-            AddHeading("MY SETS", "Your own sets: saved on this computer and on the Perseus server.");
-            foreach (var set in MarkerSetStore.Sets) AddSet(set);
+            var mine = MarkerSetStore.Sets;
+            AddHeading("mine", "MY SETS", mine.Count, "Your own sets: saved on this computer and on the Perseus server.");
+            foreach (var set in mine) AddSet(set);
             var published = MarkerSetStore.Published;
-            if (published.Count > 0)
+            var groups = new[]
             {
-                AddHeading("PUBLISHED", "Sets shared by others (or you): switch them on to use them.");
-                foreach (var set in published.OrderBy(x => ScopeOrder(x)).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
-                    AddSet(set);
+                ("source", "PUBLISHED · THIS MODEL", "Sets published for this model only."),
+                ("project", "PUBLISHED · PROJECT", "Sets published for every model in this project."),
+                ("server", "PUBLISHED · SERVER-WIDE", "Sets published for every model on this server."),
+            };
+            foreach (var (key, title, tip) in groups)
+            {
+                var sets = published.Where(x => GroupOf(x) == key).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                if (sets.Count == 0) continue;
+                AddHeading(key, title, sets.Count, tip + " Switch them on to use them.");
+                foreach (var set in sets) AddSet(set);
             }
+            // The selected set stays reachable: open its group.
+            if (pick != null) CollapsedGroups.Remove(GroupOf((MarkerSet)pick.Tag));
+            ApplyGroupVisibility();
             if (pick != null) pick.IsSelected = true;
+        }
+
+        private void ToggleGroup(string key)
+        {
+            if (!CollapsedGroups.Remove(key)) CollapsedGroups.Add(key);
+            ApplyGroupVisibility();
+        }
+
+        private void ApplyGroupVisibility()
+        {
+            foreach (ListBoxItem item in _setList.Items)
+            {
+                if (item.Tag is GroupHeading h) h.Chevron.Text = CollapsedGroups.Contains(h.Key) ? "▸" : "▾";
+                else if (item.Tag is MarkerSet set)
+                    item.Visibility = CollapsedGroups.Contains(GroupOf(set)) ? Visibility.Collapsed : Visibility.Visible;
+            }
         }
 
         private static int ScopeOrder(MarkerSet set)
@@ -481,7 +531,7 @@ namespace ProjectPerseus.ui
         private int FirstSetIndex()
         {
             for (int i = 0; i < _setList.Items.Count; i++)
-                if ((_setList.Items[i] as ListBoxItem)?.Tag is MarkerSet) return i;
+                if (_setList.Items[i] is ListBoxItem li && li.Tag is MarkerSet && li.Visibility == Visibility.Visible) return i;
             return -1;
         }
 
