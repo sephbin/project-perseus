@@ -165,7 +165,7 @@ namespace ProjectPerseus.ui
 
             // ── top: collection picker ──
             var top = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var refresh = MakeButton("Refresh", "Reload the collections from the server and re-read the model", (s, e) => Refresh());
+            var refresh = IconButton(Mdl2.Refresh, "Refresh", "Reload the collections from the server and re-read the model", (s, e) => Refresh());
             DockPanel.SetDock(refresh, Dock.Right);
             top.Children.Add(refresh);
             var lbl = new TextBlock { Text = "Collection", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontWeight = FontWeights.SemiBold };
@@ -182,9 +182,9 @@ namespace ProjectPerseus.ui
 
             // ── bottom: status + apply ──
             var bottom = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
-            _apply = MakeButton("Apply", "Write the changes to the model (one undo step)", (s, e) => Apply());
+            _apply = IconButton(Mdl2.Accept, "Apply", "Write the changes to the model (one undo step)", (s, e) => Apply());
             _apply.FontWeight = FontWeights.SemiBold;
-            _revert = MakeButton("Revert", "Throw away the changes not applied yet", (s, e) => Revert());
+            _revert = IconButton(Mdl2.Undo, "Revert", "Throw away the changes not applied yet", (s, e) => Revert());
             DockPanel.SetDock(_apply, Dock.Right);
             DockPanel.SetDock(_revert, Dock.Right);
             bottom.Children.Add(_apply);
@@ -208,7 +208,7 @@ namespace ProjectPerseus.ui
             _ownerSearch.TextChanged += (s, e) => FillOwners();
             DockPanel.SetDock(_ownerSearch, Dock.Top);
             left.Children.Add(_ownerSearch);
-            var selectPlaced = MakeButton("Select placed in Revit", "Select the placed elements of this owner in the model", (s, e) => SelectPlaced());
+            var selectPlaced = IconButton(Mdl2.SelectAll, "Select placed in Revit", "Select the placed elements of this owner in the model", (s, e) => SelectPlaced());
             selectPlaced.Margin = new Thickness(0, 4, 0, 0);
             DockPanel.SetDock(selectPlaced, Dock.Bottom);
             left.Children.Add(selectPlaced);
@@ -264,20 +264,21 @@ namespace ProjectPerseus.ui
             memberGrid.Children.Add(slotsPanel);
 
             _memberButtons = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
-            _memberButtons.Children.Add(MakeButton("◀ Add", "Add the selected target(s) after the selected slot (or at the end)", (s, e) => AddTargets(false)));
-            _memberButtons.Children.Add(MakeButton("◀ Replace", "Put the selected target in the selected slot", (s, e) => AddTargets(true)));
-            _memberButtons.Children.Add(MakeButton("Pick in model…", "Pick a placed element in Revit (its type, when members are types) and add it", (s, e) => PickInModel()));
+            // Add / Replace point left (into the slots), Remove points right (back out), mirroring each other.
+            _memberButtons.Children.Add(IconButton("◀", "Add", "Add the selected target(s) after the selected slot (or at the end)", (s, e) => AddTargets(false), symbol: true));
+            _memberButtons.Children.Add(IconButton(Mdl2.Switch, "Replace", "Put the selected target in the selected slot", (s, e) => AddTargets(true)));
+            _memberButtons.Children.Add(IconButton("▶", "Remove", "Remove the selected slot(s); later slots move up (Delete)", (s, e) => RemoveSlots(), symbol: true, iconRight: true));
+            _memberButtons.Children.Add(IconButton(Mdl2.TouchPointer, "Pick in model…", "Pick a placed element in Revit (its type, when members are types) and add it", (s, e) => PickInModel()));
             _memberButtons.Children.Add(Spacer());
-            _memberButtons.Children.Add(MakeButton("Empty slot", "Insert an empty slot after the selected slot", (s, e) => InsertEmpty()));
-            _memberButtons.Children.Add(MakeButton("Duplicate", "Repeat the selected slot(s) after them", (s, e) => DuplicateSlots()));
-            _memberButtons.Children.Add(MakeButton("Move up", "Move the selected slot(s) up (Alt+Up)", (s, e) => MoveSlots(-1)));
-            _memberButtons.Children.Add(MakeButton("Move down", "Move the selected slot(s) down (Alt+Down)", (s, e) => MoveSlots(1)));
-            _memberButtons.Children.Add(MakeButton("Remove", "Remove the selected slot(s); later slots move up (Delete)", (s, e) => RemoveSlots()));
-            _memberButtons.Children.Add(MakeButton("Clear slot", "Empty the selected slot(s), keeping the slot numbers of the others", (s, e) => ClearSlots()));
+            _memberButtons.Children.Add(IconButton(Mdl2.Checkbox, "Empty slot", "Insert an empty slot after the selected slot", (s, e) => InsertEmpty()));
+            _memberButtons.Children.Add(IconButton(Mdl2.Copy, "Duplicate", "Repeat the selected slot(s) after them", (s, e) => DuplicateSlots()));
+            _memberButtons.Children.Add(IconButton(Mdl2.Up, "Move up", "Move the selected slot(s) up (Alt+Up)", (s, e) => MoveSlots(-1)));
+            _memberButtons.Children.Add(IconButton(Mdl2.Down, "Move down", "Move the selected slot(s) down (Alt+Down)", (s, e) => MoveSlots(1)));
+            _memberButtons.Children.Add(IconButton(Mdl2.Erase, "Clear slot", "Empty the selected slot(s), keeping the slot numbers of the others", (s, e) => ClearSlots()));
             _memberButtons.Children.Add(Spacer());
-            _memberButtons.Children.Add(MakeButton("Fix selected", "Stale references: point at the element now holding the name, or keep the element and store its new name", (s, e) => FixStale(true)));
-            _memberButtons.Children.Add(MakeButton("Fix all stale", "Fix every stale reference of this owner", (s, e) => FixStale(false)));
-            foreach (var b in _memberButtons.Children.OfType<Button>()) { b.Margin = new Thickness(0, 0, 0, 4); b.MinWidth = 110; }
+            _memberButtons.Children.Add(IconButton(Mdl2.Repair, "Fix selected", "Stale references: point at the element now holding the name, or keep the element and store its new name", (s, e) => FixStale(true)));
+            _memberButtons.Children.Add(IconButton(Mdl2.Sync, "Fix all stale", "Fix every stale reference of this owner", (s, e) => FixStale(false)));
+            foreach (var b in _memberButtons.Children.OfType<Button>()) { b.Margin = new Thickness(0, 0, 0, 4); b.MinWidth = 120; b.HorizontalContentAlignment = HorizontalAlignment.Stretch; }
             Grid.SetColumn(_memberButtons, 2);
             memberGrid.Children.Add(_memberButtons);
             _slotList.PreviewKeyDown += (s, e) =>
@@ -1709,6 +1710,33 @@ namespace ProjectPerseus.ui
         {
             var b = new Button { Content = text, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(6, 0, 0, 0), ToolTip = tip };
             b.Click += click;
+            return b;
+        }
+
+        /// <summary>Segoe MDL2 Assets glyphs (ships with Windows 10 / 11).</summary>
+        private static class Mdl2
+        {
+            public const string Switch = "", TouchPointer = "", Checkbox = "", Copy = "", Up = "",
+                Down = "", Erase = "", Repair = "", Sync = "", Refresh = "", Accept = "",
+                Undo = "", SelectAll = "";
+        }
+
+        /// <summary>A button with a glyph before the text (or at its right edge, for Remove ▶). symbol = Segoe UI Symbol
+        /// (the ◀ / ▶ triangles), else Segoe MDL2 Assets.</summary>
+        private static Button IconButton(string glyph, string text, string tip, RoutedEventHandler click, bool symbol = false, bool iconRight = false)
+        {
+            var b = MakeButton(text, tip, click);
+            var icon = new TextBlock
+            {
+                Text = glyph, FontFamily = new FontFamily(symbol ? "Segoe UI Symbol" : "Segoe MDL2 Assets"), FontSize = symbol ? 11 : 12,
+                VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center, Width = 16,
+                Margin = iconRight ? new Thickness(6, 0, 0, 0) : new Thickness(0, 0, 6, 0),
+            };
+            var panel = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(icon, iconRight ? Dock.Right : Dock.Left);
+            panel.Children.Add(icon);
+            panel.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+            b.Content = panel;
             return b;
         }
 
