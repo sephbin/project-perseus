@@ -227,6 +227,10 @@ ProjectPerseus/
 │   │                             override parameter JSON {"1": {"Message": "..."}}; Remap / PruneAbove follow reordered / removed members; Merge.
 │   ├── ReferenceResolver.cs      Pure: Ok / Stale (Repoint to the single name match, or AcceptRename) / Broken; ElementId = what templates use.
 │   ├── CollectionsCache.cs       Per-model GET /api/source/<guid>/collections/ (loaded on DocumentOpened, removed on close).
+│   ├── MemberFilter.cs           NEW (2026-11-30). Pure: Collections panel allowed-members filter rules (name / family / either x
+│   │                             contains, doesn't contain, starts, ends, is, is not, regex, not regex), ANDed; empty / off / bad regex skipped. Tested.
+│   ├── MemberFilterStore.cs      NEW (2026-11-30). Those rules + "hide members already in this owner" per project (Project Information number,
+│   │                             else name, else model GUID) + collection at %AppData%\ProjectPerseus\collection_filters.json.
 │   ├── ListRollup.cs             NEW (2026-11-26). Pure: a collection list's text = member values joined (delimiter escapes \n \t, skip
 │   │                             empty, unique). Tested in ReferenceCodecTest.cs.
 │   ├── CollectionLists.cs        NEW (2026-11-26). Collection lists (CollectionDto.Lists): each member's parameter (override on instance
@@ -410,6 +414,8 @@ ProjectPerseus/
 │   │                             model, empty slot, duplicate, move, remove, clear, replace, Fix stale), Instance overrides tab (follows Revit
 │   │                             SelectionChanged, subscribed while open: members x fields grid, multi-instance, reset cell / slot / all),
 │   │                             Preview (IdAssigner.PreviewCollectionValues with the draft). Apply = one transaction "Perseus: Edit collection"
+│   │                             Allowed members: search + Filters panel (collections/MemberFilter rules, right-click hide family / only
+│   │                             family / hide members, hide already used), saved per project + collection (MemberFilterStore).
 │   │                             (EnsureParameters first for new slots); reordered / removed members remap every instance's overrides
 │   │                             (Overrides.Remap via SlotRow.Origin). Owner checked out elsewhere = read only. Model work via OwnershipUiEvent.
 │   ├── AutoParametersWindow.cs   NEW (2026-11-20). Modal code-only WPF editor of the Auto Parameters rules on the server
@@ -773,6 +779,8 @@ ProjectPerseus/
 │   ├── AlertDto.cs               NEW. DTO for pending Revit alert response (id, title, body).
 │   ├── CollectionsDto.cs         NEW (2026-11-24). Reference collections of a model (CollectionDto: owner, storage, members / override
 │   │                             parameter base + resolved names, targets, overridable fields).
+│   ├── MemberFilterRule.cs       NEW (2026-11-30). One allowed-members filter rule (field, op, value, enabled).
+│   ├── MemberFilterSettings.cs   NEW (2026-11-30). A collection's saved rules + HideUsed (collections/MemberFilterStore).
 │   ├── ParameterNamingDto.cs     NEW (2026-11-23). Effective naming convention (prefix, group, names, resolved) for a model.
 │   ├── IdRulesDto.cs             NEW. DTOs for /api/source/<guid>/id-rules/ (rules + category prefixes).
 │   ├── LinkSnapshot.cs           NEW (2026-11-08). Federator snapshot DTO: LinkSnapshot + ElementSnapshot (link coords, ft), save GUID.

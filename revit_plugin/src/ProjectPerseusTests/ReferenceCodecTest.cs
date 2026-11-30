@@ -250,5 +250,42 @@ namespace ProjectPerseusTests
             l.OwnerParameter = "Pack Sign Types";
             Assert.AreEqual("Pack Sign Types", l.Target);
         }
+
+        // ── allowed-members filter ───────────────────────────────────────────
+
+        private static ProjectPerseus.models.MemberFilterSettings Rules(params ProjectPerseus.models.MemberFilterRule[] rules) =>
+            new ProjectPerseus.models.MemberFilterSettings { Rules = rules.ToList() };
+
+        private static ProjectPerseus.models.MemberFilterRule Rule(string field, string op, string value) =>
+            new ProjectPerseus.models.MemberFilterRule { Field = field, Op = op, Value = value };
+
+        [TestMethod]
+        public void MemberFilterNotContainsOnEitherHidesWhenNameOrFamilyMatches()
+        {
+            var s = Rules(Rule("either", "not_contains", "old"));
+            Assert.IsFalse(MemberFilter.Passes(s, "ST07 Exit", "COX_Sign_OLD"));
+            Assert.IsFalse(MemberFilter.Passes(s, "Old exit", "COX_Sign"));
+            Assert.IsTrue(MemberFilter.Passes(s, "ST07 Exit", "COX_Sign"));
+        }
+
+        [TestMethod]
+        public void MemberFilterRulesAreAndedAndSkipEmptyDisabledAndBadRegex()
+        {
+            var s = Rules(Rule("family", "starts", "COX"), Rule("name", "not_equals", "ST07 Exit"),
+                          Rule("name", "contains", ""), Rule("name", "regex", "(["),
+                          new ProjectPerseus.models.MemberFilterRule { Field = "name", Op = "contains", Value = "zzz", Enabled = false });
+            Assert.IsTrue(MemberFilter.Passes(s, "ST08 Lift", "COX_Sign"));
+            Assert.IsFalse(MemberFilter.Passes(s, "st07 exit", "COX_Sign"));
+            Assert.IsFalse(MemberFilter.Passes(s, "ST08 Lift", "Generic"));
+            Assert.IsFalse(MemberFilter.IsValid(Rule("name", "regex", "([")));
+        }
+
+        [TestMethod]
+        public void MemberFilterRegexAndEndsAreCaseInsensitive()
+        {
+            Assert.IsTrue(MemberFilter.Passes(Rules(Rule("name", "regex", @"^st\d+")), "ST12", ""));
+            Assert.IsFalse(MemberFilter.Passes(Rules(Rule("name", "not_regex", @"^st\d+")), "ST12", ""));
+            Assert.IsTrue(MemberFilter.Passes(Rules(Rule("family", "ends", "_v2")), "x", "Sign_V2"));
+        }
     }
 }

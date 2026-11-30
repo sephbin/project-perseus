@@ -91,6 +91,16 @@ namespace ProjectPerseus.ui
         private readonly StackPanel _previewRows;
         private readonly Button _apply, _revert;
 
+        // ── allowed-members filters (collections/MemberFilter; saved per project + collection) ──
+        private MemberFilterSettings _filter = new MemberFilterSettings();
+        private string _filterKey;
+        private readonly ToggleButton _filterToggle;
+        private readonly Border _filterPanel;
+        private readonly StackPanel _filterRules;
+        private readonly CheckBox _hideUsed;
+        private readonly TextBlock _targetCount;
+        private readonly DispatcherTimer _filterSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+
         private readonly DispatcherTimer _previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         private UIApplication _app;
 
@@ -279,17 +289,61 @@ namespace ProjectPerseus.ui
             };
 
             var targetsPanel = new DockPanel();
-            var targetsLabel = Hint("Allowed members (search; double-click adds)");
-            DockPanel.SetDock(targetsLabel, Dock.Top);
-            targetsPanel.Children.Add(targetsLabel);
-            _targetSearch = new TextBox { Margin = new Thickness(0, 2, 0, 4) };
+            var targetsHead = new DockPanel();
+            _targetCount = new TextBlock { Foreground = Muted, FontSize = 11, Margin = new Thickness(8, 0, 0, 0) };
+            targetsHead.Children.Add(Docked(_targetCount, Dock.Right));
+            targetsHead.Children.Add(Hint("Allowed members (search; double-click adds; right-click hides)"));
+            DockPanel.SetDock(targetsHead, Dock.Top);
+            targetsPanel.Children.Add(targetsHead);
+
+            var searchRow = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
+            _filterToggle = new ToggleButton
+            {
+                Content = "Filters", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(6, 0, 0, 0),
+                ToolTip = "Contains / doesn't contain rules on the name or family, saved for this collection in this project",
+            };
+            _filterToggle.Checked += (s, e) => _filterPanel.Visibility = Visibility.Visible;
+            _filterToggle.Unchecked += (s, e) => _filterPanel.Visibility = Visibility.Collapsed;
+            searchRow.Children.Add(Docked(_filterToggle, Dock.Right));
+            _targetSearch = new TextBox { ToolTip = "Search the name and family (not saved)" };
             _targetSearch.TextChanged += (s, e) => FillTargets();
-            DockPanel.SetDock(_targetSearch, Dock.Top);
-            targetsPanel.Children.Add(_targetSearch);
+            searchRow.Children.Add(_targetSearch);
+            DockPanel.SetDock(searchRow, Dock.Top);
+            targetsPanel.Children.Add(searchRow);
+
+            var filterBody = new StackPanel();
+            _filterRules = new StackPanel();
+            filterBody.Children.Add(new ScrollViewer { Content = _filterRules, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            var filterFoot = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var addRule = MakeButton("+ Add rule", "Add a rule; a member is listed only when it passes every rule", (s, e) => AddFilterRule(new MemberFilterRule { Op = "not_contains" }));
+            addRule.Margin = new Thickness(0, 0, 6, 0);
+            filterFoot.Children.Add(addRule);
+            var clearRules = MakeButton("Clear", "Remove every rule", (s, e) => ClearFilters());
+            clearRules.Margin = new Thickness(0, 0, 10, 0);
+            filterFoot.Children.Add(clearRules);
+            _hideUsed = new CheckBox
+            {
+                Content = "Hide members already in this owner", VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Members in the selected owner's slots (including unapplied edits) are left out",
+            };
+            _hideUsed.Click += (s, e) => { _filter.HideUsed = _hideUsed.IsChecked == true; FilterChanged(); };
+            filterFoot.Children.Add(_hideUsed);
+            filterBody.Children.Add(filterFoot);
+            _filterPanel = new Border
+            {
+                Child = filterBody, BorderBrush = LineBrush, BorderThickness = new Thickness(1), Padding = new Thickness(6),
+                Margin = new Thickness(0, 0, 0, 4), Background = Frozen(Color.FromRgb(0xF7, 0xF8, 0xFA)), Visibility = Visibility.Collapsed,
+            };
+            DockPanel.SetDock(_filterPanel, Dock.Top);
+            targetsPanel.Children.Add(_filterPanel);
+            _filterSaveTimer.Tick += (s, e) => { _filterSaveTimer.Stop(); SaveFilters(); };
+
             _targetList = new ListBox { BorderBrush = LineBrush, SelectionMode = SelectionMode.Extended };
             ScrollViewer.SetHorizontalScrollBarVisibility(_targetList, ScrollBarVisibility.Disabled);
             VirtualizingPanel.SetIsVirtualizing(_targetList, true);
             _targetList.MouseDoubleClick += (s, e) => AddTargets(false);
+            _targetList.ContextMenu = new ContextMenu();
+            _targetList.ContextMenuOpening += OnTargetMenu;
             targetsPanel.Children.Add(_targetList);
             Grid.SetColumn(targetsPanel, 4);
             memberGrid.Children.Add(targetsPanel);
@@ -343,6 +397,7 @@ namespace ProjectPerseus.ui
             {
                 Instance = null;
                 _previewTimer.Stop();
+                if (_filterSaveTimer.IsEnabled) { _filterSaveTimer.Stop(); SaveFilters(); }
                 OwnershipUiEvent.Run(a => { try { a.SelectionChanged -= OnSelectionChanged; } catch (Exception ex) { Log.Info($"[Collections] unsubscribe: {ex.Message}"); } });
                 _app = null;
             };
@@ -430,6 +485,7 @@ namespace ProjectPerseus.ui
             _instancesByOwner.Clear();
             _index = null;
             _extraFields.Clear();
+            LoadFilters(doc, c);
             if (doc == null || c == null)
             {
                 _collectionInfo.Text = "";
@@ -681,6 +737,7 @@ namespace ProjectPerseus.ui
                     IsEnabled = false,
                     Content = new TextBlock { Text = "No members yet. Add some from the list on the right.", Foreground = Muted },
                 });
+            if (_filter.HideUsed) FillTargets();
             UpdateButtons();
             SchedulePreview();
         }
@@ -718,11 +775,15 @@ namespace ProjectPerseus.ui
         private void FillTargets()
         {
             string q = (_targetSearch.Text ?? "").Trim();
+            var keep = new HashSet<long>(_targetList.SelectedItems.OfType<ListBoxItem>().Select(i => i.Tag as TargetRow).Where(t => t != null).Select(t => t.Id));
+            var used = _filter.HideUsed ? new HashSet<long>(_slots.Where(s => s.Ref.Id > 0).Select(s => s.Ref.Id)) : null;
+            int filteredOut = 0;
             _targetList.Items.Clear();
             foreach (var t in _targets)
             {
                 if (q.Length > 0 && t.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 &&
                     (t.Family ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if ((used != null && used.Contains(t.Id)) || !MemberFilter.Passes(_filter, t.Name, t.Family)) { filteredOut++; continue; }
                 _targetList.Items.Add(new ListBoxItem
                 {
                     Content = new TextBlock
@@ -736,8 +797,156 @@ namespace ProjectPerseus.ui
                     },
                     Tag = t,
                     ToolTip = $"Element {t.Id}",
+                    IsSelected = keep.Contains(t.Id),
                 });
             }
+            int shown = _targetList.Items.Count;
+            _targetCount.Text = _targets.Count == 0 ? "" :
+                shown == _targets.Count ? $"{shown}" :
+                $"{shown} of {_targets.Count}" + (filteredOut > 0 ? $" · {filteredOut} filtered out" : "");
+            int active = _filter.ActiveCount;
+            _filterToggle.Content = active > 0 ? $"Filters ({active})" : "Filters";
+            _filterToggle.FontWeight = active > 0 ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+
+        // ── allowed-members filters ──────────────────────────────────────────
+
+        /// <summary>Loads the saved filters of this collection in this project (API context: reads Project Information).</summary>
+        private void LoadFilters(ARDB.Document doc, CollectionDto c)
+        {
+            if (_filterSaveTimer.IsEnabled) { _filterSaveTimer.Stop(); SaveFilters(); }
+            _filterKey = doc == null || c == null ? null : MemberFilterStore.Key(MemberFilterStore.ProjectKey(doc, _docGuid), c.Name);
+            _filter = _filterKey == null ? new MemberFilterSettings() : MemberFilterStore.Load(_filterKey);
+            _hideUsed.IsChecked = _filter.HideUsed;
+            BuildFilterRows();
+            if (_filter.ActiveCount > 0) _filterToggle.IsChecked = true;
+        }
+
+        private void SaveFilters()
+        {
+            if (_filterKey != null) MemberFilterStore.Save(_filterKey, _filter);
+        }
+
+        private void FilterChanged()
+        {
+            FillTargets();
+            _filterSaveTimer.Stop();
+            _filterSaveTimer.Start();
+        }
+
+        private void AddFilterRule(MemberFilterRule r)
+        {
+            _filter.Rules.Add(r);
+            BuildFilterRows();
+            _filterToggle.IsChecked = true;
+            FilterChanged();
+            if (string.IsNullOrEmpty(r.Value))
+                _filterRules.Children.OfType<Grid>().LastOrDefault()?.Children.OfType<TextBox>().FirstOrDefault()?.Focus();
+        }
+
+        private void ClearFilters()
+        {
+            _filter.Rules.Clear();
+            _filter.HideUsed = false;
+            _hideUsed.IsChecked = false;
+            BuildFilterRows();
+            FilterChanged();
+        }
+
+        private void BuildFilterRows()
+        {
+            _filterRules.Children.Clear();
+            if (_filter.Rules.Count == 0)
+            {
+                _filterRules.Children.Add(new TextBlock
+                {
+                    Text = "No rules. Add one, e.g. Family · doesn't contain · Old, or right-click a member to hide its family.",
+                    Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+                });
+                return;
+            }
+            foreach (var rule in _filter.Rules) _filterRules.Children.Add(FilterRow(rule));
+        }
+
+        private Grid FilterRow(MemberFilterRule rule)
+        {
+            var g = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(105) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 60 });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var on = new CheckBox { IsChecked = rule.Enabled, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), ToolTip = "Rule on / off" };
+            var field = Choice(MemberFilter.Fields, rule.Field);
+            var op = Choice(MemberFilter.Ops, rule.Op);
+            var value = new TextBox { Text = rule.Value ?? "", Margin = new Thickness(4, 0, 0, 0), VerticalContentAlignment = VerticalAlignment.Center };
+            var remove = new Button { Content = "✕", Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(4, 0, 0, 0), ToolTip = "Remove this rule" };
+            field.Margin = new Thickness(0, 0, 4, 0);
+
+            void Validate()
+            {
+                bool ok = MemberFilter.IsValid(rule);
+                value.BorderBrush = ok ? SystemColors.ControlDarkBrush : ErrorBrush;
+                value.ToolTip = ok ? (rule.Op != null && rule.Op.Contains("regex") ? "Regular expression, case-insensitive" : "Case-insensitive") : "Not a valid regular expression: this rule is ignored";
+            }
+            Validate();
+
+            on.Click += (s, e) => { rule.Enabled = on.IsChecked == true; g.Opacity = rule.Enabled ? 1 : 0.5; FilterChanged(); };
+            g.Opacity = rule.Enabled ? 1 : 0.5;
+            field.SelectionChanged += (s, e) => { rule.Field = (string)((ComboBoxItem)field.SelectedItem).Tag; FilterChanged(); };
+            op.SelectionChanged += (s, e) => { rule.Op = (string)((ComboBoxItem)op.SelectedItem).Tag; Validate(); FilterChanged(); };
+            value.TextChanged += (s, e) => { rule.Value = value.Text; Validate(); FilterChanged(); };
+            remove.Click += (s, e) => { _filter.Rules.Remove(rule); BuildFilterRows(); FilterChanged(); };
+
+            Grid.SetColumn(on, 0); Grid.SetColumn(field, 1); Grid.SetColumn(op, 2); Grid.SetColumn(value, 3); Grid.SetColumn(remove, 4);
+            g.Children.Add(on); g.Children.Add(field); g.Children.Add(op); g.Children.Add(value); g.Children.Add(remove);
+            return g;
+        }
+
+        private static ComboBox Choice(IEnumerable<KeyValuePair<string, string>> options, string selected)
+        {
+            var box = new ComboBox();
+            foreach (var o in options)
+            {
+                var item = new ComboBoxItem { Content = o.Value, Tag = o.Key };
+                box.Items.Add(item);
+                if (o.Key == selected) box.SelectedItem = item;
+            }
+            if (box.SelectedItem == null && box.Items.Count > 0) box.SelectedIndex = 0;
+            return box;
+        }
+
+        /// <summary>Right-click on the allowed members: quick rules from the selected member(s).</summary>
+        private void OnTargetMenu(object sender, ContextMenuEventArgs e)
+        {
+            var picked = _targetList.SelectedItems.OfType<ListBoxItem>().Select(i => i.Tag as TargetRow).Where(t => t != null).ToList();
+            var menu = _targetList.ContextMenu;
+            menu.Items.Clear();
+            if (picked.Count == 0) { e.Handled = true; return; }
+            void Item(string text, Action act)
+            {
+                var mi = new MenuItem { Header = text };
+                mi.Click += (s, a) => act();
+                menu.Items.Add(mi);
+            }
+            var families = picked.Select(t => t.Family).Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToList();
+            foreach (var f in families)
+                Item($"Hide family \"{f}\"", () => AddFilterRule(new MemberFilterRule { Field = MemberFilter.FieldFamily, Op = "not_equals", Value = f }));
+            if (families.Count == 1)
+                Item($"Show only family \"{families[0]}\"", () => AddFilterRule(new MemberFilterRule { Field = MemberFilter.FieldFamily, Op = "equals", Value = families[0] }));
+            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+            if (picked.Count == 1)
+                Item($"Hide \"{picked[0].Name}\"", () => AddFilterRule(new MemberFilterRule { Field = MemberFilter.FieldName, Op = "not_equals", Value = picked[0].Name }));
+            else
+                Item($"Hide these {picked.Count} members", () =>
+                {
+                    foreach (var t in picked.Take(50)) _filter.Rules.Add(new MemberFilterRule { Field = MemberFilter.FieldName, Op = "not_equals", Value = t.Name });
+                    BuildFilterRows();
+                    _filterToggle.IsChecked = true;
+                    FilterChanged();
+                });
+            Item("Add a rule…", () => AddFilterRule(new MemberFilterRule { Op = "not_contains" }));
         }
 
         private List<int> SelectedSlots() =>

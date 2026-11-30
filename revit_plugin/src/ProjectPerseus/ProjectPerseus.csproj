@@ -291,6 +291,8 @@
     <Compile Include="collections\CollectionLists.cs" />
     <Compile Include="collections\CollectionListController.cs" />
     <Compile Include="collections\ListRollup.cs" />
+    <Compile Include="collections\MemberFilter.cs" />
+    <Compile Include="collections\MemberFilterStore.cs" />
     <Compile Include="collections\ReferenceCodec.cs" />
     <Compile Include="collections\OverrideCodec.cs" />
     <Compile Include="collections\ReferenceResolver.cs" />
@@ -478,6 +480,8 @@
     <Compile Include="markers\MarkerEngine.cs" />
     <Compile Include="markers\MarkerSetStore.cs" />
     <Compile Include="models\MarkerSet.cs" />
+    <Compile Include="models\MemberFilterRule.cs" />
+    <Compile Include="models\MemberFilterSettings.cs" />
     <Compile Include="models\LinkSnapshot.cs" />
     <Compile Include="models\LinkVersion.cs" />
     <Compile Include="models\CloudVersion.cs" />
