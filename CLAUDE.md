@@ -452,7 +452,7 @@ ProjectPerseus/
 │   │                             BeginInvoke drives all show/hide/update calls to the overlay.
 │   │                             LegendClicked event (raised on the overlay thread by ui/MarkerLegendWindow) -> MarkerEngine.
 │   ├── MarkerLegendWindow.cs     NEW (2026-11-30). The marker legend card as its own non-activating window (the overlay is
-│   │                             click-through), placed by ViolationOverlay at the view's top-left. Rows select: click = replace,
+│   │                             click-through), placed by ViolationOverlay over the view (transparent window the size of the view, card top-left). Rows select: click = replace,
 │   │                             Ctrl add, Shift intersect, Alt subtract (header = whole set); hover chip shows the mode (keys polled,
 │   │                             GetAsyncKeyState; Alt-click sends a dummy key so Revit's key tips don't open). Counts "x/y" = selected.
 │   ├── MarkerPublishDialog.cs    NEW (2026-11-30). Modal scope picker for publishing a marker set (this model / project / server).

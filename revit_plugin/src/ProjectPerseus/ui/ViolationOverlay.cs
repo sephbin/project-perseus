@@ -777,10 +777,10 @@ namespace ProjectPerseus.ui
         private void UpdateLegendPlacement()
         {
             bool show = _hasLegend && _inModelView && _hwnd != IntPtr.Zero;
-            _legendWindow.Place(Left + _vpLeft + 12, Top + _vpTop + 12, show);
+            _legendWindow.Place(Left + _vpLeft + 12, Top + _vpTop + 12, _vpWidth - 24, _vpHeight - 24, show);
         }
 
-        private void HideLegendWindow() => _legendWindow.Place(0, 0, false);
+        private void HideLegendWindow() => _legendWindow.Place(0, 0, 0, 0, false);
 
         private void SyncPosition()
         {

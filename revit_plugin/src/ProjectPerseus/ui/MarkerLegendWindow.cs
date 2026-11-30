@@ -17,6 +17,9 @@ namespace ProjectPerseus.ui
     /// A set's header row stands for all its entries. While the pointer is over a row a chip shows what a click will do
     /// with the keys held now (polled: the window never takes focus, so it gets no key events).
     /// Non-activating, owned by Revit; created and driven by ViolationOverlay on the overlay thread.
+    /// Sizing: the window covers the view area (Place) and is transparent; the card lays itself out at the top-left.
+    /// Alpha-0 pixels of a layered window don't take the mouse, so only the card does. (Sizing the window to a measured
+    /// card gave a thin empty bar: the card measured before the window was ever laid out.)
     /// </summary>
     internal sealed class MarkerLegendWindow : Window
     {
@@ -58,8 +61,8 @@ namespace ProjectPerseus.ui
             ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.Manual;
             Focusable = false;
-            Width = 1;
-            Height = 1;
+            Width = 300;
+            Height = 200;
             FontFamily = new FontFamily("Segoe UI");
             if (revitHwnd != IntPtr.Zero) new WindowInteropHelper(this).Owner = revitHwnd;
 
@@ -79,10 +82,16 @@ namespace ProjectPerseus.ui
 
             _keyTimer.Tick += (s, e) =>
             {
-                try { UpdateChip(); }
+                try
+                {
+                    // Off the card = over the transparent part, where Revit gets the mouse (no MouseLeave guaranteed).
+                    if (!_card.IsMouseOver) SetHover(null);
+                    else UpdateChip();
+                }
                 catch (Exception ex) { logging.Log.Info($"[MarkerLegend] chip update failed: {ex.Message}"); }
             };
             MouseLeave += (s, e) => SetHover(null);
+            _card.MouseLeave += (s, e) => SetHover(null);
 
             SourceInitialized += (s, e) =>
             {
@@ -107,15 +116,11 @@ namespace ProjectPerseus.ui
                     first = false;
                 }
             }
-            // Explicit size (a hidden, non-activating SizeToContent window reports stale sizes; see StatusBadge).
-            _card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Width = Math.Max(1, Math.Ceiling(_card.DesiredSize.Width));
-            Height = Math.Max(1, Math.Ceiling(_card.DesiredSize.Height));
             if (!HasRows && IsVisible) Hide();
         }
 
-        /// <summary>Top-left corner in WPF units (screen). show=false hides it.</summary>
-        internal void Place(double left, double top, bool show)
+        /// <summary>Top-left corner and the room it may use (the view), WPF units (screen). show=false hides it.</summary>
+        internal void Place(double left, double top, double maxWidth, double maxHeight, bool show)
         {
             _wanted = show && HasRows;
             if (!_wanted)
@@ -125,6 +130,9 @@ namespace ProjectPerseus.ui
             }
             if (Math.Abs(Left - left) > 0.5) Left = left;
             if (Math.Abs(Top - top) > 0.5) Top = top;
+            double w = Math.Max(120, Math.Floor(maxWidth)), h = Math.Max(60, Math.Floor(maxHeight));
+            if (Math.Abs(Width - w) > 0.5) Width = w;
+            if (Math.Abs(Height - h) > 0.5) Height = h;
             if (!IsVisible) Show();
         }
 
@@ -229,15 +237,6 @@ namespace ProjectPerseus.ui
             }
             if (_hover.ChipText.Text != text) _hover.ChipText.Text = text;
             _hover.Chip.Visibility = Visibility.Visible;
-            ResizeToContent();
-        }
-
-        // The chip widens the hovered row: grow the window with it (never shrink while hovering, avoids jitter).
-        private void ResizeToContent()
-        {
-            _card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double w = Math.Ceiling(_card.DesiredSize.Width);
-            if (w > Width) Width = w;
         }
 
         private static LegendSelectMode CurrentMode()
