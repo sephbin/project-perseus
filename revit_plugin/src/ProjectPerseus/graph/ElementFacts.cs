@@ -152,6 +152,36 @@ namespace ProjectPerseus.graph
             return snap;
         }
 
+        /// <summary>
+        /// A sample of the whole model for the relationship type editor: up to <paramref name="perCategory"/> elements of
+        /// every model category (so small categories such as Rooms are never missed), at most <paramref name="max"/> in all.
+        /// </summary>
+        internal static Snapshot ModelSample(Document doc, int perCategory = 30, int max = 1500)
+        {
+            var byCat = new Dictionary<string, List<long>>(StringComparer.OrdinalIgnoreCase);
+            int total = 0;
+            foreach (var el in new FilteredElementCollector(doc).WhereElementIsNotElementType())
+            {
+                var cat = el.Category;
+                if (cat == null || cat.CategoryType != CategoryType.Model || el.ViewSpecific) continue;
+                total++;
+                if (!byCat.TryGetValue(cat.Name, out var list)) byCat[cat.Name] = list = new List<long>();
+                if (list.Count < perCategory) list.Add(el.Id.GetIdValue());
+            }
+            // Round-robin over the categories so the cap keeps every category represented.
+            var ids = new List<long>();
+            for (int i = 0; ids.Count < max; i++)
+            {
+                bool any = false;
+                foreach (var list in byCat.Values)
+                    if (i < list.Count) { ids.Add(list[i]); any = true; if (ids.Count >= max) break; }
+                if (!any) break;
+            }
+            var snap = Take(doc, ids, max);
+            snap.Total = total;
+            return snap;
+        }
+
         private static void Put(Dictionary<string, string> into, Parameter p)
         {
             try

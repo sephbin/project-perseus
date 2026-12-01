@@ -22,7 +22,8 @@ namespace ProjectPerseus.ui
 {
     /// <summary>
     /// Modeless "Graph" panel (GRAPH_PLAN.md stage 1; ribbon panel Graph > Relationship Viewer). Shows Revit's own
-    /// relationships (graph/DerivedEdgeTypes: in room, to / from room, hosted by, in space, in group, on level, of type)
+    /// relationships (graph/DerivedEdgeTypes: in room, to / from room, hosted by, in space, in group, on level, of type),
+    /// the model's reference collections, and lists the relationship types set up on the server (graph/EdgeTypeCatalog)
     /// around the Revit selection (1 or 2 hops) or for every element of the active view, filtered three ways
     /// (compound rule filters, models/RuleFilterNode edited in ui/RuleFilterDialog: which elements show their edges, and
     /// the From / To ends of each edge; all / any / none groups of rules on category, family, type, level, workset,
@@ -56,6 +57,8 @@ namespace ProjectPerseus.ui
         private static double? _left, _top, _width, _height;
 
         private ARDB.Document _doc;
+        private string _docGuid;
+        private EdgeTypeCatalog _catalog = EdgeTypeCatalog.For(null);
         private GraphCollector.Result _result;
         private List<long> _pinned;            // seeds while pinned; null = follow the selection
         private readonly List<EdgeRow> _rows = new List<EdgeRow>();
@@ -121,7 +124,7 @@ namespace ProjectPerseus.ui
 
             // ── top: what is shown + options ──
             var top = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-            var refresh = IconButton("", "Refresh", "Read the relationships again", (s, e) => OwnershipUiEvent.Run(Collect));
+            var refresh = IconButton("", "Refresh", "Reload the relationship types and collections from the server, then read the relationships again", (s, e) => Refresh());
             DockPanel.SetDock(refresh, Dock.Right);
             top.Children.Add(refresh);
             _show = new CheckBox { Content = "Show in model", IsChecked = _showInModel, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0),
@@ -194,9 +197,11 @@ namespace ProjectPerseus.ui
             allNone.Children.Add(none);
             DockPanel.SetDock(allNone, Dock.Bottom);
             left.Children.Add(allNone);
-            var hint = new TextBlock { Text = "Revit's own relationships. Your own kinds of relationship come next.", Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
-            DockPanel.SetDock(hint, Dock.Bottom);
-            left.Children.Add(hint);
+            var editTypes = MakeButton("Relationship Types…", "Set up your own kinds of relationship (this model, its project or server-wide)",
+                (s, e) => OwnershipUiEvent.Run(a => { try { a.PostCommand(Autodesk.Revit.UI.RevitCommandId.LookupCommandId(EditTypesCommandId)); } catch (Exception ex) { Log.Info($"[Graph] open editor: {ex.Message}"); } }));
+            editTypes.Margin = new Thickness(0, 8, 0, 0);
+            DockPanel.SetDock(editTypes, Dock.Bottom);
+            left.Children.Add(editTypes);
             _typeList = new StackPanel();
             left.Children.Add(new ScrollViewer { Content = _typeList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderBrush = LineBrush });
             Grid.SetColumn(left, 0);
@@ -429,14 +434,16 @@ namespace ProjectPerseus.ui
             if (!DocumentSettle.IsSettled(doc)) { Schedule(1500); return; }   // saving / syncing: read later
             if (_doc != null && !_doc.Equals(doc)) _pinned = null;
             _doc = doc;
+            try { _docGuid = ModelGuidStorage.TryGet(doc); } catch { _docGuid = null; }
+            _catalog = EdgeTypeCatalog.For(_docGuid);
             var seeds = _viewScope ? new List<ARDB.ElementId>()
                 : _pinned != null ? _pinned.Select(RevitExtensions.CreateId).ToList()
                 : uidoc.Selection.GetElementIds().ToList();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                _result = _viewScope ? GraphCollector.CollectView(doc, uidoc.ActiveView, ShowFilter)
-                                     : GraphCollector.Collect(doc, seeds, _hops, ShowFilter);
+                _result = _viewScope ? GraphCollector.CollectView(doc, uidoc.ActiveView, ShowFilter, _catalog)
+                                     : GraphCollector.Collect(doc, seeds, _hops, ShowFilter, _catalog);
             }
             catch (Exception ex)
             {
@@ -480,7 +487,7 @@ namespace ProjectPerseus.ui
                     foreach (var e in _result.Edges)
                     {
                         if (!Shown(e)) continue;
-                        var type = DerivedEdgeTypes.Get(e.TypeKey);
+                        var type = _catalog.Get(e.TypeKey);
                         bool fromSeed = _result.Seeds.Contains(e.FromId), toSeed = _result.Seeds.Contains(e.ToId);
                         _rows.Add(new EdgeRow
                         {
@@ -510,10 +517,20 @@ namespace ProjectPerseus.ui
             var counts = (_result?.Edges ?? new List<GraphEdge>())
                 .Where(EndsPass)
                 .GroupBy(e => e.TypeKey).ToDictionary(g => g.Key, g => g.Count());
-            foreach (var t in DerivedEdgeTypes.All)
+            EdgeSource? group = null;
+            foreach (var t in _catalog.All)
             {
+                if (group != t.Source)
+                {
+                    group = t.Source;
+                    string title = t.Source == EdgeSource.Derived ? "Revit" : t.Source == EdgeSource.Authored ? "Your relationship types" : "Collections";
+                    _typeList.Children.Add(new TextBlock { Text = title, Foreground = Muted, FontSize = 11, Margin = new Thickness(0, _typeList.Children.Count == 0 ? 0 : 8, 0, 2) });
+                }
                 counts.TryGetValue(t.Key, out int n);
-                var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2), ToolTip = t.Description + (t.Drawable ? "" : " Not drawn in the model.") };
+                string tip = string.IsNullOrWhiteSpace(t.Description) ? t.Label : t.Description;
+                if (t.Source == EdgeSource.Authored)
+                    tip += $"\n{TypeSummary(t)}\nCreating these relationships in Revit comes next: none can exist in the model yet.";
+                var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2), ToolTip = tip + (t.Drawable ? "" : " Not drawn in the model.") };
                 var box = new CheckBox { IsChecked = !Hidden.Contains(t.Key), VerticalAlignment = VerticalAlignment.Center, Tag = t.Key };
                 box.Click += (s, e) =>
                 {
@@ -542,7 +559,7 @@ namespace ProjectPerseus.ui
         private void SetAllTypes(bool on)
         {
             Hidden.Clear();
-            if (!on) foreach (var t in DerivedEdgeTypes.All) Hidden.Add(t.Key);
+            if (!on) foreach (var t in _catalog.All) Hidden.Add(t.Key);
             FillAll();
             OwnershipUiEvent.Run(Draw);
         }
@@ -559,7 +576,7 @@ namespace ProjectPerseus.ui
         {
             if (_result == null) { _status.Text = ""; return; }
             int listed = _rows.Count, total = _result.Edges.Count;
-            int drawable = _rows.Count(r => DerivedEdgeTypes.Get(r.Edge.TypeKey)?.Drawable == true);
+            int drawable = _rows.Count(r => _catalog.Get(r.Edge.TypeKey)?.Drawable == true);
             string text = $"{listed} relationship(s) listed";
             if (total > listed) text += $", {total - listed} filtered out";
             if (_result.FilteredOut > 0) text += $"; {_result.FilteredOut} element(s) not showing their edges (Show edges of)";
@@ -576,6 +593,36 @@ namespace ProjectPerseus.ui
             }
         }
 
+        internal const string EditTypesCommandId = "CustomCtrl_%CustomCtrl_%Perseus%Graph%Button_EdgeTypes";
+
+        /// <summary>"Signage → Rooms; many to one; plugin data" for a tooltip.</summary>
+        internal static string TypeSummary(GraphEdgeType t)
+        {
+            string from = RuleFilter.Describe(t.FromFilter), to = RuleFilter.Describe(t.ToFilter);
+            return $"{(from.Length == 0 ? "any element" : from)} → {(to.Length == 0 ? "any element" : to)}; {t.Cardinality?.Replace('_', ' ')}; " +
+                   $"{(t.Storage == GraphEdgeType.Parameter ? "parameter " + t.ParameterName : "plugin data")}";
+        }
+
+        /// <summary>Reloads the server lists (relationship types, collections) on a Task, then re-collects.</summary>
+        internal void Refresh()
+        {
+            string guid = _docGuid, baseUrl = config.Config.Instance.BaseUrl;
+            _status.Text = "Reloading…";
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    if (guid != null && !string.IsNullOrEmpty(baseUrl))
+                    {
+                        EdgeTypesCache.LoadNow(guid, baseUrl);
+                        collections.CollectionsCache.LoadNow(guid, baseUrl);
+                    }
+                }
+                catch (Exception ex) { Log.Info($"[Graph] reload: {ex.Message}"); }
+                Dispatcher.BeginInvoke(new Action(() => { if (Instance == this) OwnershipUiEvent.Run(Collect); }));
+            });
+        }
+
         // ── drawing (API context) ────────────────────────────────────────────
 
         private void Draw(UIApplication app)
@@ -587,7 +634,7 @@ namespace ProjectPerseus.ui
                 else
                 {
                     var emphasised = new HashSet<string>(Selected().Select(r => r.Edge.Key));
-                    GraphScene.Show(_doc, _result, _result.Edges.Where(Shown), DerivedEdgeTypes.Get, emphasised);
+                    GraphScene.Show(_doc, _result, _result.Edges.Where(Shown), _catalog.Get, emphasised);
                 }
                 app?.ActiveUIDocument?.RefreshActiveView();
             }

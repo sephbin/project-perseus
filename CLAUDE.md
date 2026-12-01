@@ -117,7 +117,7 @@ ProjectPerseus/
 │                                 a SyncOrchestrator and forwards Subscribe/Unsubscribe.
 │                                 Calls ViolationHighlightController.Initialize() and
 │                                 ownership.OwnershipTracker.Subscribe() at startup.
-│                                 Ribbon panels (by function): Sync, Auto Parameters, Key Schedules, Violations (incl. Freefall), Markers, Graph (Relationship Viewer, Collections), Federator (Link Changes, Family Mapping, Link Sync, Review Views), Setup.
+│                                 Ribbon panels (by function): Sync, Auto Parameters, Key Schedules, Violations (incl. Freefall), Markers, Graph (Relationship Viewer, Relationship Types, Collections), Federator (Link Changes, Family Mapping, Link Sync, Review Views), Setup.
 │                                 Calls federator.FederatorController.Subscribe() + ChangeHighlightController.Initialize() at startup.
 │                                 Ribbon strings reference ProjectPerseus.commands.*.
 │                                 Only file remaining at the root.
@@ -224,21 +224,28 @@ ProjectPerseus/
 │   └── ParameterNameRecords.cs   Plugin data (append-only, newest per key) of the name each key has in this model; written when
 │                                 SharedParameterManager creates a keyed parameter or Rename replaces one.
 ├── graph/                        NEW (2026-12-01, v1.4). Graph: relationships between elements (GRAPH_PLAN.md). Stage 1 = read-only
-│   │                             viewer of Revit's own relationships; authored edge types, two stores, templates, Grasshopper next.
+│   │                             viewer of Revit's own relationships; stage 2 = relationship types (server config + editors).
+│   │                             Next: authored edges (two stores) + templates (stage 3), Grasshopper components (3b).
+│   ├── EdgeTypesCache.cs         Per-model GET /api/source/<guid>/graph/edge-types/ (django-perseus graph_edge_types.py: server-wide <
+│   │                             project < model, merged; default storage plugin_data). Loaded on DocumentOpened, removed on close; Loaded event.
+│   ├── EdgeTypeCatalog.cs        Every edge type of a model: derived + authored (EdgeTypesCache) + collections as types ("collection:<name>",
+│   │                             owner -> member, drawable only instance -> instance). The Graph panel's lookup (legend, rows, arrows).
 │   ├── DerivedEdgeTypes.cs       Pure catalogue of the built-in edge types (room, to_room, from_room, space, host, group, level, type):
 │   │                             key (stable), relation kind (= Auto Parameters token object), labels, colour, Drawable, hubs. Tested (GraphTest).
 │   ├── DerivedRelations.cs       Revit side: Related(el, kind) (what ids/RelatedValueResolver resolves {Room.*} / {Host.*} ... through, so
 │   │                             the panel shows exactly what templates read), Outgoing(el), Incoming(target, cap) = a room's / space's
 │   │                             elements + doors (bbox search), a host's hosted families, a type's instances, a group's members (levels not searched).
 │   ├── EdgeLanes.cs              Pure: sideways lanes for arrows joining the same two elements (centred on 0, signed per direction). Tested.
-│   ├── GraphCollector.cs         Collect = Selection scope: edges around the seeds, 1 or 2 hops (not through level / type hubs), caps
+│   ├── GraphCollector.cs         (+ collection edges: an owner's members, its type's for instances; incoming = owners holding a member.)
+│   │                             Collect = Selection scope: edges around the seeds, 1 or 2 hops (not through level / type hubs), caps
 │   │                             (2000 edges, 300 incoming per element); CollectView = Active view scope: outgoing edges of the view's model
 │   │                             elements (max 3000). Seeds must pass the "Show edges of" rule filter; Candidates = ids the editor samples.
 │   │                             Nodes with name, category and arrow anchor (rooms / spaces: their point; else model bbox); host edges end
 │   │                             at the nearest point of the host's location line.
 │   ├── ElementFacts.cs           What util/RuleFilter rules read from an element: Category, Family, Type, Name, Level, Workset, Id, or a
 │   │                             parameter by name (own, else type's; display text). Of(el) = cached accessor; Take(doc, ids) = Snapshot of
-│   │                             <= 800 sampled elements (fields + all parameters) for the filter editor's suggestions + live count.
+│   │                             <= 800 sampled elements (fields + all parameters) for the filter editor's suggestions + live count;
+│   │                             ModelSample = per-category sample of the whole model (relationship type editor).
 │   ├── GraphScene.cs             Edges -> federator/ChangeHighlightServer Links on the "graph" layer (type colour, lanes, selected rows bold,
 │   │                             the rest faded). Clear() on close.
 │   └── GraphController.cs        Startup-subscribed SelectionChanged / ViewActivated / DocumentChanged -> ui/GraphWindow when open.
@@ -378,6 +385,8 @@ ProjectPerseus/
 │   ├── ShowMarkersCommand.cs     NEW (2026-11-06). Ribbon: Button_Markers (Markers panel). Opens ui/MarkerSetsWindow.
 │   ├── ShowCollectionsCommand.cs NEW (2026-11-24). Ribbon: Button_Collections (Graph panel since 2026-12-01). Opens ui/CollectionsWindow.
 │   ├── ShowGraphCommand.cs       NEW (2026-12-01). Ribbon: Button_Graph ("Relationship Viewer", Graph panel). Opens ui/GraphWindow.
+│   ├── EditEdgeTypesCommand.cs   NEW (2026-12-01). Ribbon: Button_EdgeTypes ("Relationship Types", Graph panel; GraphWindow posts it too).
+│   │                             ElementFacts.ModelSample, then ui/EdgeTypesWindow; after a save reloads EdgeTypesCache + refreshes GraphWindow.
 │   ├── ShowFederatorCommand.cs   NEW (2026-11-08). Ribbon: Button_Federator (Federator panel). Opens ui/FederatorWindow.
 │   ├── ShowFamilyMappingCommand.cs NEW (2026-11-12). Ribbon: Button_FamilyMapping (Federator panel). Opens ui/FamilyMappingWindow.
 │   ├── ShowLinkSyncCommand.cs    NEW (2026-11-13). Ribbon: Button_LinkSync (Federator panel). Opens ui/LinkSyncWindow.
@@ -434,6 +443,11 @@ ProjectPerseus/
 │   ├── ParameterNamingWindow.cs  NEW (2026-11-23). Modal code-only WPF editor of the naming convention (This model / Project /
 │   │                             Server-wide; GET / PUT api/source/<guid>/parameter-naming/?layer=, adopt server-wide = POST &action=adopt)
 │   │                             via auth/PairingSession (Put / Post). "Rename parameters…" closes with RenameRequested. No Revit API.
+│   ├── EdgeTypesWindow.cs        NEW (2026-12-01). Modal code-only WPF editor of the Graph relationship types on the server (same data
+│   │                             as the web graph/edge-types pages): level This model / Project / Server-wide (GET / PUT
+│   │                             /api/source/<guid>/graph/edge-types/?layer=, PairingSession; server-wide = staff), default storage, own types
+│   │                             (new / remove) + inherited (override / turn off), form: labels, key (fixed once saved), template names,
+│   │                             From / To rule filters (ui/RuleFilterDialog + model sample), cardinality, required, colour, line, storage.
 │   ├── RuleFilterDialog.cs       NEW (2026-12-01). Modal code-only WPF editor of a compound filter (models/RuleFilterNode): nested groups
 │   │                             all / any / none, rules = field / parameter / operator / value (▾ suggestions from an ElementFacts snapshot;
 │   │                             "one of" toggles), summary, validation, live "matches N of M". No Revit API. Reusable beyond Graph.
@@ -444,6 +458,8 @@ ProjectPerseus/
 │   │                             Outgoing / Incoming / Second hop + search; selected rows bold in the model; double-click = zoom both ends,
 │   │                             right-click = select an end (the panel follows: walk the graph). Show in model -> graph/GraphScene.
 │   │                             Re-collects on selection / document change (debounced, DocumentSettle). Model work via OwnershipUiEvent.
+│   │                             Legend grouped Revit / Your relationship types / Collections (graph/EdgeTypeCatalog); Refresh reloads
+│   │                             EdgeTypesCache + CollectionsCache; "Relationship Types…" posts Button_EdgeTypes.
 │   ├── CollectionsWindow.cs      NEW (2026-11-24). Modeless code-only WPF "Collections" (REFERENCE_COLLECTIONS_PLAN.md stage 4): collection
 │   │                             picker, owners (placed count, stale / broken badge), Members tab (slots: add from allowed targets / Pick in
 │   │                             model, empty slot, duplicate, move, remove, clear, replace, Fix stale), Instance overrides tab (follows Revit
@@ -816,7 +832,8 @@ ProjectPerseus/
 │   ├── CollectionsDto.cs         NEW (2026-11-24). Reference collections of a model (CollectionDto: owner, storage, members / override
 │   │                             parameter base + resolved names, targets, overridable fields).
 │   ├── RuleFilterNode.cs         NEW (2026-12-01). Compound filter tree node (group: Mode + Children; rule: Field, Parameter, Op, Value,
-│   │                             Enabled), JSON-friendly for saved presets. Evaluated by util/RuleFilter.
+│   │                             Enabled), JSON names = django-perseus (edge types' from / to filters). Evaluated by util/RuleFilter.
+│   ├── GraphEdgeType.cs          NEW (2026-12-01). Edge type (derived / authored / collection) + EdgeTypesDto; JSON = graph_edge_types.py.
 │   ├── MemberFilterRule.cs       NEW (2026-11-30). One allowed-members filter rule (field, op, value, enabled).
 │   ├── MemberFilterSettings.cs   NEW (2026-11-30). A collection's saved rules + HideUsed (collections/MemberFilterStore).
 │   ├── ParameterNamingDto.cs     NEW (2026-11-23). Effective naming convention (prefix, group, names, resolved) for a model.
@@ -1009,7 +1026,7 @@ ProjectPerseus/
 ├── federator/                    [IN PROGRESS 2026-11-08] Link comparison (see §6.1, FEDERATOR_PLAN.md).
 ├── markers/                      [DONE 2026-11-06] MarkerSetStore + MarkerEngine (see §6.1).
 ├── naming/                       [DONE 2026-11-23] Parameter naming conventions (see §6.1).
-├── graph/                        [IN PROGRESS 2026-12-01] Graph relationships: stage 1 viewer done (see §6.1, GRAPH_PLAN.md).
+├── graph/                        [IN PROGRESS 2026-12-01] Graph relationships: stage 1 viewer + stage 2 relationship types done (see §6.1, GRAPH_PLAN.md).
 ├── collections/                  [IN PROGRESS 2026-11-24] Reference collections: core + templates + window (ui/CollectionsWindow) done; audit next (see §6.1, REFERENCE_COLLECTIONS_PLAN.md).
 ├── mapping/                      [IN PROGRESS 2026-11-12] Family mapping (see §6.1, FAMILY_MAPPING_PLAN.md).
 ├── ownership/                    [DONE 2026-11-05] OwnershipScanner + OwnershipTracker (see §6.1).

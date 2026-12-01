@@ -50,7 +50,7 @@ namespace ProjectPerseus.graph
         }
 
         /// <summary>Selection scope: edges around <paramref name="seeds"/> that pass <paramref name="show"/>.</summary>
-        internal static Result Collect(Document doc, ICollection<ElementId> seeds, int hops, RuleFilterNode show)
+        internal static Result Collect(Document doc, ICollection<ElementId> seeds, int hops, RuleFilterNode show, EdgeTypeCatalog catalog = null)
         {
             var result = new Result();
             if (doc == null || seeds == null) return result;
@@ -78,6 +78,7 @@ namespace ProjectPerseus.graph
                         if (AddEdge(result, seen, key, from, el) && !DerivedEdgeTypes.IsHub(key)) next.Add(from);
                         result.Truncated |= cut;
                     }
+                    CollectionEdges(result, seen, doc, el, catalog, true, next);
                     if (result.Edges.Count >= MaxEdges) { result.Truncated = true; return result; }
                 }
                 frontier = next;
@@ -89,7 +90,7 @@ namespace ProjectPerseus.graph
         /// Active view scope: the outgoing edges of the model elements in <paramref name="view"/> (rooms and spaces
         /// included) that pass <paramref name="show"/>, at most MaxViewSeeds of them.
         /// </summary>
-        internal static Result CollectView(Document doc, View view, RuleFilterNode show)
+        internal static Result CollectView(Document doc, View view, RuleFilterNode show, EdgeTypeCatalog catalog = null)
         {
             var result = new Result();
             if (doc == null || view == null) return result;
@@ -110,9 +111,51 @@ namespace ProjectPerseus.graph
                 if (result.Seeds.Count >= MaxViewSeeds) { result.Truncated = true; break; }
                 result.Seeds.Add(el.Id.GetIdValue());
                 foreach (var (key, to) in rel.Outgoing(el)) AddEdge(result, seen, key, el, to);
+                CollectionEdges(result, seen, doc, el, catalog, false, null);
                 if (result.Edges.Count >= MaxEdges) { result.Truncated = true; break; }
             }
             return result;
+        }
+
+        /// <summary>
+        /// Reference collections as edges (EdgeTypeCatalog "collection:Name", owner -> member): the element's own members
+        /// when it is an owner (or its type is, for collections on types), and with <paramref name="incoming"/> the
+        /// owners holding it when it is an allowed member. Read from the locked collection parameters (collections/).
+        /// </summary>
+        private static void CollectionEdges(Result r, HashSet<string> seen, Document doc, Element el, EdgeTypeCatalog catalog, bool incoming, List<Element> next)
+        {
+            if (catalog == null || catalog.Collections.Count == 0) return;
+            foreach (var c in catalog.Collections)
+            {
+                string key = EdgeTypeCatalog.CollectionPrefix + c.Name;
+                try
+                {
+                    string membersName = collections.CollectionStore.MembersName(doc, c);
+                    Element owner = collections.CollectionStore.IsOwner(el, c) ? el : null;
+                    if (owner == null && c.OnType && !(el is ElementType))
+                    {
+                        var type = doc.GetElement(el.GetTypeId());
+                        if (collections.CollectionStore.IsOwner(type, c)) owner = type;
+                    }
+                    if (owner != null)
+                    {
+                        foreach (var m in collections.CollectionStore.ReadMembers(owner, c, membersName, out _))
+                        {
+                            var member = m.Id > 0 ? doc.GetElement(RevitExtensions.CreateId(m.Id)) : null;
+                            if (member != null && AddEdge(r, seen, key, owner, member)) next?.Add(member);
+                        }
+                    }
+                    if (!incoming || !collections.CollectionStore.IsTarget(el, c)) continue;
+                    long id = el.Id.GetIdValue();
+                    foreach (var o in collections.CollectionStore.Owners(doc, c))
+                    {
+                        if (collections.CollectionStore.ReadMembers(o, c, membersName, out _).Any(m => m.Id == id) && AddEdge(r, seen, key, o, el))
+                            next?.Add(o);
+                        if (r.Edges.Count >= MaxEdges) { r.Truncated = true; return; }
+                    }
+                }
+                catch (Exception ex) { logging.Log.Info($"[Graph] collection {c.Name} edges of {el.Id.GetIdValue()}: {ex.Message}"); }
+            }
         }
 
         // Records the candidate (category count, id for the editor's sample), then applies the rule filter.

@@ -309,6 +309,10 @@
     <Compile Include="models\RuleFilterNode.cs" />
     <Compile Include="util\RuleFilter.cs" />
     <Compile Include="ui\RuleFilterDialog.cs" />
+    <Compile Include="graph\EdgeTypesCache.cs" />
+    <Compile Include="graph\EdgeTypeCatalog.cs" />
+    <Compile Include="ui\EdgeTypesWindow.cs" />
+    <Compile Include="commands\EditEdgeTypesCommand.cs" />
     <Compile Include="models\GraphEdge.cs" />
     <Compile Include="models\GraphEdgeType.cs" />
     <Compile Include="ui\GraphWindow.cs" />
@@ -660,6 +664,8 @@
     <Resource Include="resources\collections_dark.png" />
     <Resource Include="resources\graph.png" />
     <Resource Include="resources\graph_dark.png" />
+    <Resource Include="resources\edge_types.png" />
+    <Resource Include="resources\edge_types_dark.png" />
     <Resource Include="resources\about.png" />
     <Resource Include="resources\about_dark.png" />
   </ItemGroup>

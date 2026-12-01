@@ -53,6 +53,7 @@ namespace ProjectPerseus.graph
                     R = r, G = g, B = bl,
                     Emphasis = emph,
                     Faded = focus && !emph,
+                    Dashed = type.IsDashed,
                     Lane = lanes[i],
                     Key = e.Key,
                 });

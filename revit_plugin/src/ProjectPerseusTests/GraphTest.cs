@@ -1,6 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using ProjectPerseus.util;
 using ProjectPerseus.graph;
 using ProjectPerseus.models;
 
@@ -76,6 +80,48 @@ namespace ProjectPerseusTests
             Assert.IsFalse(DerivedEdgeTypes.IsHub(DerivedEdgeTypes.Room));
             Assert.IsTrue(DerivedEdgeTypes.OnByDefault(DerivedEdgeTypes.Room));
             Assert.IsTrue(DerivedEdgeTypes.Get(DerivedEdgeTypes.Host).Drawable);
+        }
+
+        // ── server payload (django-perseus graph_edge_types.py) ──────────────
+
+        // GET api/source/<guid>/graph/edge-types/ as the server produces it (generated with graph_edge_types.validate_edge_type).
+        private const string ServerPayload = @"{""default_storage"": ""plugin_data"", ""edge_types"": [{""key"": ""serves_room"", ""name"": ""ServesRoom"", ""inverse_name"": ""ServedBy"", ""label"": ""Serves room"", ""inverse_label"": , description: , ""enabled"": true, ""color"": ""#E2007A"", ""line"": ""dashed"", ""from_filter"": {""kind"": ""group"", ""mode"": ""all"", ""children"": [{""kind"": ""rule"", ""enabled"": true, ""field"": ""Category"", ""parameter"": null, ""op"": ""one_of"", ""value"": ""Signage""}, {""kind"": ""group"", ""mode"": ""any"", ""children"": [{""kind"": ""rule"", ""enabled"": true, ""field"": ""Parameter"", ""parameter"": ""Sign Type"", ""op"": ""not_empty"", ""value"": }]}]}, to_filter: {kind: group, mode: all, children: []}, cardinality: many_to_one, required: false, storage_mode: parameter, parameter: , ""from"": ""project"", ""storage"": ""parameter"", ""parameter_name"": ""COX_ServesRoom""}], ""updated_at"": null}";
+
+        [TestMethod]
+        public void ServerPayloadDeserialises()
+        {
+            var dto = JsonConvert.DeserializeObject<EdgeTypesDto>(ServerPayload);
+            Assert.AreEqual("plugin_data", dto.DefaultStorage);
+            var t = dto.EdgeTypes.Single();
+            Assert.AreEqual("serves_room", t.Key);
+            Assert.AreEqual("ServedBy", t.InverseName);
+            Assert.IsTrue(t.IsDashed);
+            Assert.AreEqual("parameter", t.Storage);
+            Assert.AreEqual("COX_ServesRoom", t.ParameterName);
+            Assert.AreEqual("project", t.Layer);
+            Assert.AreEqual(2, t.FromFilter.Children.Count);
+            Assert.AreEqual("Sign Type", t.FromFilter.Children[1].Children[0].Parameter);
+            Assert.IsTrue(RuleFilter.IsEmpty(t.ToFilter));
+            // The filter works on an element: a sign with a sign type passes, a door doesn't.
+            Func<string, string, string> sign = (f, p) => f == "Category" ? "Signage" : f == "Parameter" && p == "Sign Type" ? "ST07" : null;
+            Func<string, string, string> door = (f, p) => f == "Category" ? "Doors" : null;
+            Assert.IsTrue(RuleFilter.Matches(t.FromFilter, sign));
+            Assert.IsFalse(RuleFilter.Matches(t.FromFilter, door));
+        }
+
+        [TestMethod]
+        public void EdgeTypeSerialisesWithServerNames()
+        {
+            var t = JsonConvert.DeserializeObject<EdgeTypesDto>(ServerPayload).EdgeTypes[0].Clone();
+            t.Storage = null; t.ParameterName = null; t.Layer = null;   // what the editor sends (served-only fields dropped)
+            var o = JObject.FromObject(t);
+            foreach (var key in new[] { "key", "name", "inverse_name", "label", "color", "line", "from_filter", "to_filter", "cardinality", "required", "storage_mode", "parameter" })
+                Assert.IsNotNull(o[key], key);
+            Assert.IsNull(o["storage"]);
+            Assert.IsNull(o["from"]);
+            Assert.IsNull(o["Source"]);
+            Assert.AreEqual("rule", (string)o["from_filter"]["children"][0]["kind"]);
+            Assert.IsNull(o["from_filter"]["IsGroup"]);
         }
 
         [TestMethod]

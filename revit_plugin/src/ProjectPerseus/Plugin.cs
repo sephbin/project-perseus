@@ -166,6 +166,8 @@ namespace ProjectPerseus
             RibbonPanel graphPanel = application.CreateRibbonPanel(tabName, "Graph");
             AddButton(graphPanel, asm, "Button_Graph", "Relationship\nViewer", "ShowGraphCommand", "graph",
                 "See how the selected elements relate to others: the room they are in, a door's To / From rooms, the host of a hosted family, their space, group, level and type, and what relates to them. Drawn in the model as arrows in each relationship's colour; 1 or 2 hops.");
+            AddButton(graphPanel, asm, "Button_EdgeTypes", "Relationship\nTypes", "EditEdgeTypesCommand", "edge_types",
+                "Set up your own kinds of relationship between elements, e.g. 'Serves room' from signs to rooms: which elements each end can be (rule filters), cardinality, colour and where they're stored. For this model, its project or server-wide.");
             AddButton(graphPanel, asm, "Button_Collections", "Collections", "ShowCollectionsCommand", "collections",
                 "Edit reference collections, e.g. which sign types a sign pack holds and in what order, and what each placed pack overrides (messages, arrows). The collection parameters are locked: they're edited here. Templates of Auto Parameters value rules loop over them.");
 

@@ -256,13 +256,23 @@ ICONS["graph"] = (
     '<path d="M17.4 23.8l3.6-.6-1.2-3.4" fill="none" stroke="{a}" stroke-width="1.8"/>'
 )
 
+# ---- Graph: relationship types - two nodes joined by a dashed (to-be-defined) link, with a pencil
+ICONS["edge_types"] = (
+    '<rect x="3.5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="{i}"/>'
+    '<circle cx="23" cy="9" r="3.8" fill="none" stroke="{i}" stroke-width="1.8"/>'
+    '<path d="M12.5 9h6" fill="none" stroke="{a}" stroke-width="1.8" stroke-dasharray="2 2"/>'
+    '<path d="M6 27.5l.8-4.3 9.4-9.4a2.1 2.1 0 0 1 3 3l-9.4 9.4z" fill="{bg}" stroke="{a}" stroke-width="1.9"/>'
+    '<path d="M14 15.5l3 3" fill="none" stroke="{a}" stroke-width="1.6"/>'
+    '<path d="M21 22h7M21 26h5" fill="none" stroke="{i}" stroke-width="1.6"/>'
+)
+
 GROUPS = [
     ("Sync",         ["upload", "pull_edits", "ownership"]),
     ("Element IDs",  ["edit_rules", "audit_ids", "renumber_ids"]),
     ("Key Schedules",["schedule_manage", "schedule_export", "schedule_import"]),
     ("Violations",   ["violations_toggle", "violations_mode", "violations_list", "freefall"]),
     ("Markers",      ["markers"]),
-    ("Graph",        ["graph", "collections"]),
+    ("Graph",        ["graph", "edge_types", "collections"]),
     ("Federator",    ["federator", "family_mapping", "link_sync", "review_views"]),
     ("Setup",        ["project_rules", "settings", "reset_identity", "diagnose", "package_logs", "web_hub", "parameter_naming", "about"]),
 ]

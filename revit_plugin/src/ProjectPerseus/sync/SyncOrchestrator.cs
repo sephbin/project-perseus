@@ -173,6 +173,7 @@ namespace ProjectPerseus.sync
             violations.ViolationSettingsCache.LoadAsync(docGuid, _config.BaseUrl);
             if (!config.FeatureSwitches.IsOff("ids")) ids.IdRulesCache.LoadAsync(docGuid, _config.BaseUrl);
             collections.CollectionsCache.LoadAsync(docGuid, _config.BaseUrl);
+            if (!config.FeatureSwitches.IsOff("graph")) graph.EdgeTypesCache.LoadAsync(docGuid, _config.BaseUrl);
             naming.ParameterNames.LoadAsync(docGuid, _config.BaseUrl);
             if (!config.FeatureSwitches.IsOff("markers")) markers.MarkerSetStore.ModelOpened(docGuid);
         }
@@ -219,6 +220,7 @@ namespace ProjectPerseus.sync
                 collections.CollectionListController.Forget(e.Document);
                 ids.IdRulesCache.Remove(closingGuid);
                 collections.CollectionsCache.Remove(closingGuid);
+                graph.EdgeTypesCache.Remove(closingGuid);
                 naming.ParameterNames.Remove(closingGuid);
                 markers.MarkerSetStore.ModelClosed(closingGuid);
             }

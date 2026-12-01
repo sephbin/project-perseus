@@ -1,7 +1,7 @@
 # Graph — relationships between elements
 
-Started 2026-12-01. New feature set, new version line (see "Version" below). Status: **stage 1 built (1.4.x, 2026-12-01)**,
-stage 2 next.
+Started 2026-12-01. New feature set, new version line (see "Version" below). Status: **stages 1 + 2 built (1.4.x,
+2026-12-01)**, stage 3 (authored edges + templates) next.
 
 The Graph feature set is about relationships between elements: the ones Revit already knows (door -> To Room,
 furniture -> containing room, hosted family -> host, element -> level / type / group) and ones Revit has no way to
@@ -292,6 +292,24 @@ dashes, discs). This is also the first step of CLAUDE.md §6.4 P8 (shared scene 
   elements, max 3000) so "show the edges of every door in this view" works.
 - Feature switch `graph`. Tests: ProjectPerseusTests/GraphTest.cs (lanes, catalogue, filters).
 - Not yet: help guide at django-perseus /help/graph/ (django-perseus not on the dev machine this session).
+
+### Stage 2 as built (2026-12-01)
+
+- **Server** (django-perseus, commit 88cdce9): `GraphSettings` (scope server / project / source, `edge_types` JSON,
+  `default_storage`), migration 0074; `perseus/graph_edge_types.py` (validation incl. rule filters, merge by key, default
+  storage inheritance -> `plugin_data`, resolved `parameter_name` with the naming prefix, `plugin_payload`);
+  `views_graph.py`: `GET/PUT api/source/<guid>/graph/edge-types/` (`?layer=`; PerseusSession; server layer = staff),
+  web editors `graph/edge-types/` (staff), `project/<id>/graph/edge-types/`, `source/<guid>/graph/edge-types/` with a JS
+  rule filter builder; hub entries "Relationship Types"; help guide `/help/graph/` (also covers stage 1); first tests in
+  `perseus/tests.py` (9).
+- Edge type shape as in "Edge type config" above, plus `inverse_name` (inverse template object), `from_filter` /
+  `to_filter` = RuleFilterNode trees (replacing the category-list `from` / `to` sketched earlier), `line`, `enabled`,
+  `parameter` (base name). Template names can't be built-in objects or collection names; keys can't be built-in keys.
+- **Plugin**: `graph/EdgeTypesCache` (DocumentOpened), `graph/EdgeTypeCatalog` (derived + authored + collections as
+  `collection:<name>` types), collection edges in the viewer (owner -> member, incoming = owners holding a member;
+  between types = listed only), `ui/EdgeTypesWindow` + `commands/EditEdgeTypesCommand` (ribbon Graph > Relationship
+  Types, icon `edge_types`), filter suggestions from `ElementFacts.ModelSample` (per-category sample of the model).
+- Authored types show in the Relationship Viewer legend (no edges can exist until stage 3).
 
 ## Version
 
