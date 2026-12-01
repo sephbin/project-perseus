@@ -4,6 +4,7 @@ using System.Linq;
 using Autodesk.Revit.DB;
 using ProjectPerseus.models;
 using ProjectPerseus.revit;
+using ProjectPerseus.util;
 using Element = Autodesk.Revit.DB.Element;
 
 namespace ProjectPerseus.graph
@@ -24,6 +25,7 @@ namespace ProjectPerseus.graph
         internal const int MaxIncomingPerNode = 300;
         /// <summary>Most elements of the active view whose edges are collected.</summary>
         internal const int MaxViewSeeds = 3000;
+        internal const int MaxCandidates = 20000;
 
         internal sealed class Node
         {
@@ -40,13 +42,15 @@ namespace ProjectPerseus.graph
             internal readonly HashSet<long> Seeds = new HashSet<long>();
             /// <summary>Category -> count of the candidate elements before the "Show edges of" filter.</summary>
             internal readonly Dictionary<string, int> CandidateCategories = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            /// <summary>Candidate element ids (before the filter; at most MaxCandidates), sampled by the filter editor.</summary>
+            internal readonly List<long> Candidates = new List<long>();
             /// <summary>Candidates the filter left out.</summary>
             internal int FilteredOut;
             internal bool Truncated;
         }
 
         /// <summary>Selection scope: edges around <paramref name="seeds"/> that pass <paramref name="show"/>.</summary>
-        internal static Result Collect(Document doc, ICollection<ElementId> seeds, int hops, NodeFilter show)
+        internal static Result Collect(Document doc, ICollection<ElementId> seeds, int hops, RuleFilterNode show)
         {
             var result = new Result();
             if (doc == null || seeds == null) return result;
@@ -85,7 +89,7 @@ namespace ProjectPerseus.graph
         /// Active view scope: the outgoing edges of the model elements in <paramref name="view"/> (rooms and spaces
         /// included) that pass <paramref name="show"/>, at most MaxViewSeeds of them.
         /// </summary>
-        internal static Result CollectView(Document doc, View view, NodeFilter show)
+        internal static Result CollectView(Document doc, View view, RuleFilterNode show)
         {
             var result = new Result();
             if (doc == null || view == null) return result;
@@ -111,14 +115,15 @@ namespace ProjectPerseus.graph
             return result;
         }
 
-        // Counts the candidate's category for the tick list, then applies the filter (name only read when it has text).
-        private static bool Passes(Result r, Element el, NodeFilter show)
+        // Records the candidate (category count, id for the editor's sample), then applies the rule filter.
+        private static bool Passes(Result r, Element el, RuleFilterNode show)
         {
             string cat = CategoryOf(el);
             r.CandidateCategories.TryGetValue(cat, out int n);
             r.CandidateCategories[cat] = n + 1;
-            if (show == null || show.IsEmpty) return true;
-            bool ok = show.Text.Trim().Length == 0 ? show.Matches(cat, "") : show.Matches(cat, Describe(el));
+            if (r.Candidates.Count < MaxCandidates) r.Candidates.Add(el.Id.GetIdValue());
+            if (RuleFilter.IsEmpty(show)) return true;
+            bool ok = RuleFilter.Matches(show, ElementFacts.Of(el));
             if (!ok) r.FilteredOut++;
             return ok;
         }

@@ -78,50 +78,6 @@ namespace ProjectPerseusTests
             Assert.IsTrue(DerivedEdgeTypes.Get(DerivedEdgeTypes.Host).Drawable);
         }
 
-        // ── NodeFilter ───────────────────────────────────────────────────────
-
-        [TestMethod]
-        public void EmptyFilterLetsEverythingThrough()
-        {
-            var f = new NodeFilter();
-            Assert.IsTrue(f.IsEmpty);
-            Assert.IsTrue(f.Matches("Doors", "Single: 900x2100"));
-            Assert.IsTrue(f.Matches(null, null));
-        }
-
-        [TestMethod]
-        public void UntickedCategoriesAreOut()
-        {
-            var f = new NodeFilter();
-            f.SetHidden(new[] { "furniture" });
-            Assert.IsFalse(f.IsEmpty);
-            Assert.IsFalse(f.Matches("Furniture", "Chair"));
-            Assert.IsTrue(f.Matches("Doors", "Chair"));
-        }
-
-        [TestMethod]
-        public void TextTermsAreAnyOfWithNegation()
-        {
-            var f = new NodeFilter { Text = "office, meeting, !store" };
-            Assert.IsTrue(f.Matches("Rooms", "101 Office"));
-            Assert.IsTrue(f.Matches("Rooms", "102 Meeting"));
-            Assert.IsFalse(f.Matches("Rooms", "103 Corridor"));
-            Assert.IsFalse(f.Matches("Rooms", "104 Office Store"));
-        }
-
-        [TestMethod]
-        public void TextAlsoMatchesTheCategory()
-        {
-            var f = new NodeFilter { Text = "door" };
-            Assert.IsTrue(f.Matches("Doors", "Single: 900x2100"));
-            Assert.IsFalse(f.Matches("Windows", "Fixed"));
-            f.Text = "!door";
-            Assert.IsFalse(f.Matches("Doors", "Single"));
-            Assert.IsTrue(f.Matches("Windows", "Fixed"));
-            f.Text = " , ";
-            Assert.IsTrue(f.IsEmpty);
-        }
-
         [TestMethod]
         public void EdgeKeyIsTypeFromTo()
         {

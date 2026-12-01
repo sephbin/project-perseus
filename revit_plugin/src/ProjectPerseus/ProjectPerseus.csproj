@@ -305,7 +305,10 @@
     <Compile Include="graph\GraphCollector.cs" />
     <Compile Include="graph\GraphController.cs" />
     <Compile Include="graph\GraphScene.cs" />
-    <Compile Include="graph\NodeFilter.cs" />
+    <Compile Include="graph\ElementFacts.cs" />
+    <Compile Include="models\RuleFilterNode.cs" />
+    <Compile Include="util\RuleFilter.cs" />
+    <Compile Include="ui\RuleFilterDialog.cs" />
     <Compile Include="models\GraphEdge.cs" />
     <Compile Include="models\GraphEdgeType.cs" />
     <Compile Include="ui\GraphWindow.cs" />

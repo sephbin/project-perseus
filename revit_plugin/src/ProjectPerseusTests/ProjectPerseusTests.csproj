@@ -165,6 +165,7 @@
     <Compile Include="ChangeTriageTest.cs" />
     <Compile Include="ReferenceCodecTest.cs" />
     <Compile Include="GraphTest.cs" />
+    <Compile Include="RuleFilterTest.cs" />
     <Compile Include="mocks\MockArdbDefinition.cs" />
     <Compile Include="mocks\MockArdbElement.cs" />
     <Compile Include="mocks\MockArdbElementId.cs" />

@@ -224,7 +224,8 @@ dashes, discs). This is also the first step of CLAUDE.md §6.4 P8 (shared scene 
 - **Scope**: Selection (default: edges of the selected elements, 1 hop; 2 hops option) | Active view (all visible
   edges, capped; built in stage 1) | Whole model (list only, not drawn).
 - **Filters** (built in stage 1): Show edges of (which elements display their edges) + From + To (edge ends): category
-  ticks + name text. Stage 3: authored edge types use the same filters; later, saved filter presets.
+  rule filters (util/RuleFilter). Stage 2/3: edge types' from / to filters use the same RuleFilterNode; later, saved
+  filter presets (the tree is JSON-friendly).
 - **Edge list**: From | Edge type | To | Status (ok / stale / broken / cardinality) | Source, grouped like the
   federator grid, filters (type, status, category). Double-click = select + zoom both ends.
 - **Element card** (follows Revit selection): outgoing and incoming edges per type, with Add / Remove / Re-point.
@@ -282,9 +283,12 @@ dashes, discs). This is also the first step of CLAUDE.md §6.4 P8 (shared scene 
   ends, right-click = select an end. Re-collects on selection / model change, debounced, after DocumentSettle.
 - Ribbon: new **Graph** panel = Relationship Viewer + Collections (moved from its own panel). Icon `graph`.
 - Filters (added 2026-12-01 at the user's request): **Show edges of** (which elements display their edges: the selection,
-  or every element of the view), **From** and **To** (the two ends of each edge). Each = category tick list + name text
-  (`graph/NodeFilter`: comma = any of, `!term` = not, terms also match the category). Show edges of re-collects; From / To
-  filter the list, the legend counts and the arrows. New scope **Active view** (outgoing edges of the view's model
+  or every element of the view), **From** and **To** (the two ends of each edge). Each is a **compound rule filter**
+  (user: "serious filters ... compound and/or with category, family etc."): `models/RuleFilterNode` tree, nested groups
+  matching all / any / none, rules on Category, Family, Type, Name, Level, Workset, Id or any parameter, operators is /
+  is not / is one of / contains / starts / ends / regex / empty / numeric; engine `util/RuleFilter` (pure, tested), editor
+  `ui/RuleFilterDialog` (value suggestions + live match count from a `graph/ElementFacts` snapshot). Show edges of
+  re-collects; From / To are evaluated once per end element and filter the list, the legend counts and the arrows. New scope **Active view** (outgoing edges of the view's model
   elements, max 3000) so "show the edges of every door in this view" works.
 - Feature switch `graph`. Tests: ProjectPerseusTests/GraphTest.cs (lanes, catalogue, filters).
 - Not yet: help guide at django-perseus /help/graph/ (django-perseus not on the dev machine this session).

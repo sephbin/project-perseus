@@ -210,6 +210,10 @@ ProjectPerseus/
 │   ├── PositionOrder.cs          NEW. Pure parser/comparer for a rule's numbering order such as "X, -Y" or
 │   │                             "-Y~500, X" (keys X/Y/Z/Id, '-' descending, '~N' mm buckets; ElementId breaks ties).
 │   │                             Unit-tested in ProjectPerseusTests/PositionOrderTest.cs.
+│   ├── RuleFilter.cs             NEW (2026-12-01). Pure compound element filter engine over models/RuleFilterNode: groups all / any / none
+│   │                             (empty / disabled = neutral), fields (Category, Family, Type, Name, Level, Workset, Id, Parameter), ops
+│   │                             (is, is not, one of (';'), contains, starts / ends, regex, empty, numeric > >= < <= on the first number),
+│   │                             Describe (one-line summary), Validate. Values via callback (live: graph/ElementFacts). Tested (RuleFilterTest).
 │   ├── JsonUtils.cs              SerializeToJson, PrettyWriteJson, JsonDump.
 │   └── UrlUtils.cs               IsValidUrl.
 ├── naming/                       NEW (2026-11-23). Parameter naming conventions (REFERENCE_COLLECTIONS_PLAN.md part A).
@@ -229,11 +233,12 @@ ProjectPerseus/
 │   ├── EdgeLanes.cs              Pure: sideways lanes for arrows joining the same two elements (centred on 0, signed per direction). Tested.
 │   ├── GraphCollector.cs         Collect = Selection scope: edges around the seeds, 1 or 2 hops (not through level / type hubs), caps
 │   │                             (2000 edges, 300 incoming per element); CollectView = Active view scope: outgoing edges of the view's model
-│   │                             elements (max 3000). Seeds must pass the "Show edges of" NodeFilter; CandidateCategories feed its tick list.
+│   │                             elements (max 3000). Seeds must pass the "Show edges of" rule filter; Candidates = ids the editor samples.
 │   │                             Nodes with name, category and arrow anchor (rooms / spaces: their point; else model bbox); host edges end
 │   │                             at the nearest point of the host's location line.
-│   ├── NodeFilter.cs             Pure: Graph panel element filter = unticked categories + name text (comma = any of, !term = not; terms
-│   │                             also match the category). Used for "Show edges of" (seeds) and the From / To ends. Tested (GraphTest).
+│   ├── ElementFacts.cs           What util/RuleFilter rules read from an element: Category, Family, Type, Name, Level, Workset, Id, or a
+│   │                             parameter by name (own, else type's; display text). Of(el) = cached accessor; Take(doc, ids) = Snapshot of
+│   │                             <= 800 sampled elements (fields + all parameters) for the filter editor's suggestions + live count.
 │   ├── GraphScene.cs             Edges -> federator/ChangeHighlightServer Links on the "graph" layer (type colour, lanes, selected rows bold,
 │   │                             the rest faded). Clear() on close.
 │   └── GraphController.cs        Startup-subscribed SelectionChanged / ViewActivated / DocumentChanged -> ui/GraphWindow when open.
@@ -429,8 +434,12 @@ ProjectPerseus/
 │   ├── ParameterNamingWindow.cs  NEW (2026-11-23). Modal code-only WPF editor of the naming convention (This model / Project /
 │   │                             Server-wide; GET / PUT api/source/<guid>/parameter-naming/?layer=, adopt server-wide = POST &action=adopt)
 │   │                             via auth/PairingSession (Put / Post). "Rename parameters…" closes with RenameRequested. No Revit API.
+│   ├── RuleFilterDialog.cs       NEW (2026-12-01). Modal code-only WPF editor of a compound filter (models/RuleFilterNode): nested groups
+│   │                             all / any / none, rules = field / parameter / operator / value (▾ suggestions from an ElementFacts snapshot;
+│   │                             "one of" toggles), summary, validation, live "matches N of M". No Revit API. Reusable beyond Graph.
 │   ├── GraphWindow.cs            NEW (2026-12-01). Modeless code-only WPF "Graph": scope Selection (Pin keeps it, 1 / 2 hops) or Active
-│   │                             view; filters Show edges of / From / To (ui/MultiPick categories + name text, graph/NodeFilter);
+│   │                             view; rule filters Show edges of / From / To (summary + Edit… -> ui/RuleFilterDialog + Clear; From / To
+│   │                             evaluated once per end element in an API context);
 │   │                             relationship list = legend (tick to show; Level / Type off by default), edge grid grouped
 │   │                             Outgoing / Incoming / Second hop + search; selected rows bold in the model; double-click = zoom both ends,
 │   │                             right-click = select an end (the panel follows: walk the graph). Show in model -> graph/GraphScene.
@@ -806,6 +815,8 @@ ProjectPerseus/
 │   ├── AlertDto.cs               NEW. DTO for pending Revit alert response (id, title, body).
 │   ├── CollectionsDto.cs         NEW (2026-11-24). Reference collections of a model (CollectionDto: owner, storage, members / override
 │   │                             parameter base + resolved names, targets, overridable fields).
+│   ├── RuleFilterNode.cs         NEW (2026-12-01). Compound filter tree node (group: Mode + Children; rule: Field, Parameter, Op, Value,
+│   │                             Enabled), JSON-friendly for saved presets. Evaluated by util/RuleFilter.
 │   ├── MemberFilterRule.cs       NEW (2026-11-30). One allowed-members filter rule (field, op, value, enabled).
 │   ├── MemberFilterSettings.cs   NEW (2026-11-30). A collection's saved rules + HideUsed (collections/MemberFilterStore).
 │   ├── ParameterNamingDto.cs     NEW (2026-11-23). Effective naming convention (prefix, group, names, resolved) for a model.
