@@ -299,6 +299,16 @@
     <Compile Include="commands\ShowCollectionsCommand.cs" />
     <Compile Include="ui\CollectionsWindow.cs" />
     <Compile Include="models\CollectionsDto.cs" />
+    <Compile Include="graph\DerivedEdgeTypes.cs" />
+    <Compile Include="graph\DerivedRelations.cs" />
+    <Compile Include="graph\EdgeLanes.cs" />
+    <Compile Include="graph\GraphCollector.cs" />
+    <Compile Include="graph\GraphController.cs" />
+    <Compile Include="graph\GraphScene.cs" />
+    <Compile Include="models\GraphEdge.cs" />
+    <Compile Include="models\GraphEdgeType.cs" />
+    <Compile Include="ui\GraphWindow.cs" />
+    <Compile Include="commands\ShowGraphCommand.cs" />
     <Compile Include="models\ParameterNamingDto.cs" />
     <Compile Include="auth\PairingSession.cs" />
     <Compile Include="logging\LogPackager.cs" />
@@ -644,6 +654,8 @@
     <Resource Include="resources\parameter_naming_dark.png" />
     <Resource Include="resources\collections.png" />
     <Resource Include="resources\collections_dark.png" />
+    <Resource Include="resources\graph.png" />
+    <Resource Include="resources\graph_dark.png" />
     <Resource Include="resources\about.png" />
     <Resource Include="resources\about_dark.png" />
   </ItemGroup>

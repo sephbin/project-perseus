@@ -117,7 +117,7 @@ ProjectPerseus/
 │                                 a SyncOrchestrator and forwards Subscribe/Unsubscribe.
 │                                 Calls ViolationHighlightController.Initialize() and
 │                                 ownership.OwnershipTracker.Subscribe() at startup.
-│                                 Ribbon panels (by function): Sync, Auto Parameters, Key Schedules, Violations (incl. Freefall), Markers, Collections, Federator (Link Changes, Family Mapping, Link Sync, Review Views), Setup.
+│                                 Ribbon panels (by function): Sync, Auto Parameters, Key Schedules, Violations (incl. Freefall), Markers, Graph (Relationship Viewer, Collections), Federator (Link Changes, Family Mapping, Link Sync, Review Views), Setup.
 │                                 Calls federator.FederatorController.Subscribe() + ChangeHighlightController.Initialize() at startup.
 │                                 Ribbon strings reference ProjectPerseus.commands.*.
 │                                 Only file remaining at the root.
@@ -219,6 +219,21 @@ ProjectPerseus/
 │   │                             Never hard-code a Perseus parameter name: add a key here AND to the server's PARAMETER_KEYS.
 │   └── ParameterNameRecords.cs   Plugin data (append-only, newest per key) of the name each key has in this model; written when
 │                                 SharedParameterManager creates a keyed parameter or Rename replaces one.
+├── graph/                        NEW (2026-12-01, v1.4). Graph: relationships between elements (GRAPH_PLAN.md). Stage 1 = read-only
+│   │                             viewer of Revit's own relationships; authored edge types, two stores, templates, Grasshopper next.
+│   ├── DerivedEdgeTypes.cs       Pure catalogue of the built-in edge types (room, to_room, from_room, space, host, group, level, type):
+│   │                             key (stable), relation kind (= Auto Parameters token object), labels, colour, Drawable, hubs. Tested (GraphTest).
+│   ├── DerivedRelations.cs       Revit side: Related(el, kind) (what ids/RelatedValueResolver resolves {Room.*} / {Host.*} ... through, so
+│   │                             the panel shows exactly what templates read), Outgoing(el), Incoming(target, cap) = a room's / space's
+│   │                             elements + doors (bbox search), a host's hosted families, a type's instances, a group's members (levels not searched).
+│   ├── EdgeLanes.cs              Pure: sideways lanes for arrows joining the same two elements (centred on 0, signed per direction). Tested.
+│   ├── GraphCollector.cs         Edges around a set of elements (Selection scope): 1 or 2 hops (not through level / type hubs), caps
+│   │                             (2000 edges, 300 incoming per element); nodes with name, category and arrow anchor (rooms / spaces: their
+│   │                             point; else model bbox); host edges end at the nearest point of the host's location line.
+│   ├── GraphScene.cs             Edges -> federator/ChangeHighlightServer Links on the "graph" layer (type colour, lanes, selected rows bold,
+│   │                             the rest faded). Clear() on close.
+│   └── GraphController.cs        Startup-subscribed SelectionChanged / ViewActivated / DocumentChanged -> ui/GraphWindow when open.
+│                                 Feature switch "graph".
 ├── collections/                  NEW (2026-11-24). Reference collections (REFERENCE_COLLECTIONS_PLAN.md part B): an owner element (sign pack
 │   │                             type) holds an ordered list of member elements (sign types); instances override member values.
 │   ├── ReferenceCodec.cs         Pure: MemberRef (ElementId + name; id 0 = name-only, e.g. a hand-typed "ST07"), slot text "12345|ST07 Exit"
@@ -352,7 +367,8 @@ ProjectPerseus/
 │   │                             Opens modeless ViolationListForm; brings to front if already open.
 │   ├── ShowOwnershipCommand.cs   NEW (2026-11-05). Ribbon: Button_Ownership (Sync panel). Opens ui/OwnershipForm.
 │   ├── ShowMarkersCommand.cs     NEW (2026-11-06). Ribbon: Button_Markers (Markers panel). Opens ui/MarkerSetsWindow.
-│   ├── ShowCollectionsCommand.cs NEW (2026-11-24). Ribbon: Button_Collections (Collections panel). Opens ui/CollectionsWindow.
+│   ├── ShowCollectionsCommand.cs NEW (2026-11-24). Ribbon: Button_Collections (Graph panel since 2026-12-01). Opens ui/CollectionsWindow.
+│   ├── ShowGraphCommand.cs       NEW (2026-12-01). Ribbon: Button_Graph ("Relationship Viewer", Graph panel). Opens ui/GraphWindow.
 │   ├── ShowFederatorCommand.cs   NEW (2026-11-08). Ribbon: Button_Federator (Federator panel). Opens ui/FederatorWindow.
 │   ├── ShowFamilyMappingCommand.cs NEW (2026-11-12). Ribbon: Button_FamilyMapping (Federator panel). Opens ui/FamilyMappingWindow.
 │   ├── ShowLinkSyncCommand.cs    NEW (2026-11-13). Ribbon: Button_LinkSync (Federator panel). Opens ui/LinkSyncWindow.
@@ -409,6 +425,11 @@ ProjectPerseus/
 │   ├── ParameterNamingWindow.cs  NEW (2026-11-23). Modal code-only WPF editor of the naming convention (This model / Project /
 │   │                             Server-wide; GET / PUT api/source/<guid>/parameter-naming/?layer=, adopt server-wide = POST &action=adopt)
 │   │                             via auth/PairingSession (Put / Post). "Rename parameters…" closes with RenameRequested. No Revit API.
+│   ├── GraphWindow.cs            NEW (2026-12-01). Modeless code-only WPF "Graph": relationships around the Revit selection (Pin keeps
+│   │                             them), 1 / 2 hops, relationship list = legend (tick to show; Level / Type off by default), edge grid grouped
+│   │                             Outgoing / Incoming / Second hop + search; selected rows bold in the model; double-click = zoom both ends,
+│   │                             right-click = select an end (the panel follows: walk the graph). Show in model -> graph/GraphScene.
+│   │                             Re-collects on selection / document change (debounced, DocumentSettle). Model work via OwnershipUiEvent.
 │   ├── CollectionsWindow.cs      NEW (2026-11-24). Modeless code-only WPF "Collections" (REFERENCE_COLLECTIONS_PLAN.md stage 4): collection
 │   │                             picker, owners (placed count, stale / broken badge), Members tab (slots: add from allowed targets / Pick in
 │   │                             model, empty slot, duplicate, move, remove, clear, replace, Fix stale), Instance overrides tab (follows Revit
@@ -677,6 +698,7 @@ ProjectPerseus/
 │   ├── OverlayShapes.cs          Pure 2D shapes for it: rounded rect, dashes, stroke (one mitred ribbon, optional round caps), disc, arrow, rect-to-rect
 │   │                             arrow clipping, badge glyphs. Tested in OverlayShapesTest.cs. Reusable for P8 (markers/violations).
 │   ├── ChangeHighlightController.cs Registers the server; Show(doc, changes, LinkTransform, selected uids) -> items (max 6000).
+│   │                             ShowLinks(layer, doc, links) = coloured arrows between two element boxes (Graph panel, layer "graph").
 │   │                             Server items are per layer (SetLayer; Link Changes = "federator", ShowLayer("linksync") for Link Sync).
 │   ├── LinkTransform.cs          Pure link total transform (captured in API context) so the panel can compute host boxes.
 │   ├── AnnotationBaker.cs        Bakes changes into chosen views: rectangle per visible change as detail lines (line styles
@@ -971,6 +993,7 @@ ProjectPerseus/
 ├── federator/                    [IN PROGRESS 2026-11-08] Link comparison (see §6.1, FEDERATOR_PLAN.md).
 ├── markers/                      [DONE 2026-11-06] MarkerSetStore + MarkerEngine (see §6.1).
 ├── naming/                       [DONE 2026-11-23] Parameter naming conventions (see §6.1).
+├── graph/                        [IN PROGRESS 2026-12-01] Graph relationships: stage 1 viewer done (see §6.1, GRAPH_PLAN.md).
 ├── collections/                  [IN PROGRESS 2026-11-24] Reference collections: core + templates + window (ui/CollectionsWindow) done; audit next (see §6.1, REFERENCE_COLLECTIONS_PLAN.md).
 ├── mapping/                      [IN PROGRESS 2026-11-12] Family mapping (see §6.1, FAMILY_MAPPING_PLAN.md).
 ├── ownership/                    [DONE 2026-11-05] OwnershipScanner + OwnershipTracker (see §6.1).

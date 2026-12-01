@@ -74,6 +74,16 @@ namespace ProjectPerseus.federator
             return list.Count;
         }
 
+        internal const string GraphLayer = "graph";
+
+        /// <summary>Relationship arrows of a layer (host coordinates; Graph panel). Empty / null doc clears it.</summary>
+        internal static int ShowLinks(string layer, Document doc, List<ChangeHighlightServer.Link> links)
+        {
+            var list = (links ?? new List<ChangeHighlightServer.Link>()).OrderByDescending(l => l.Emphasis).Take(MaxItems).ToList();
+            ChangeHighlightServer.Instance.SetLinks(layer, doc, list);
+            return list.Count;
+        }
+
         private static bool Add(List<ChangeHighlightServer.Item> items, ElementChange c, LinkTransform t, bool emph)
         {
             bool deleted = c.Kind == ChangeKind.Deleted || (c.Kind == ChangeKind.Replaced && c.NewMin == null);

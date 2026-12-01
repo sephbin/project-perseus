@@ -47,6 +47,7 @@ namespace ProjectPerseus
             if (!config.FeatureSwitches.IsOff("ownership")) Step("ownership", () => ownership.OwnershipTracker.Subscribe(application));
             if (!config.FeatureSwitches.IsOff("markers")) Step("markers", () => { markers.MarkerSetStore.Initialize(); markers.MarkerEngine.Subscribe(application); });
             if (!config.FeatureSwitches.IsOff("federator")) Step("federator", () => federator.FederatorController.Subscribe(application));
+            if (!config.FeatureSwitches.IsOff("graph")) Step("graph", () => graph.GraphController.Subscribe(application));
             Step("ribbon", () => AddRibbonPanel(application));
             Step("icons", () => ThemeIconManager.Initialize(application));
             Log.Info($"[Startup] Perseus OnStartup {clock.ElapsedMilliseconds} ms (ms per step: {string.Join(", ", steps)})");
@@ -102,6 +103,7 @@ namespace ProjectPerseus
             ownership.OwnershipTracker.Unsubscribe(application);
             markers.MarkerEngine.Unsubscribe(application);
             federator.FederatorController.Unsubscribe(application);
+            if (!config.FeatureSwitches.IsOff("graph")) graph.GraphController.Unsubscribe(application);
             ThemeIconManager.Shutdown(application);
             return Result.Succeeded;
         }
@@ -114,7 +116,7 @@ namespace ProjectPerseus
             string asm = Assembly.GetExecutingAssembly().Location;
             string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "unknown";
 
-            // Panels are grouped by function: Sync / Auto Parameters / Key Schedules / Violations / Markers / Federator / Setup.
+            // Panels are grouped by function: Sync / Auto Parameters / Key Schedules / Violations / Markers / Graph / Federator / Setup.
             // Icon base names map to resources/<name>.png (+ <name>_dark.png); see revit_plugin/tools/generate_icons.py.
 
             // ---- Sync: moving data between the model and the Perseus server
@@ -160,9 +162,11 @@ namespace ProjectPerseus
             AddButton(markersPanel, asm, "Button_Markers", "Parameter\nMarkers", "ShowMarkersCommand", "markers",
                 "Ring elements in the view by a parameter value, with a colour and icon per value and a legend: e.g. doors with mag locks in magenta and drop bolts in cyan. Define what to look for (categories, filter, parameter) in the panel.");
 
-            // ---- Collections: reference collections (sign packs holding sign types) and instance overrides
-            RibbonPanel collectionsPanel = application.CreateRibbonPanel(tabName, "Collections");
-            AddButton(collectionsPanel, asm, "Button_Collections", "Collections", "ShowCollectionsCommand", "collections",
+            // ---- Graph: relationships between elements (GRAPH_PLAN.md); reference collections are part of it
+            RibbonPanel graphPanel = application.CreateRibbonPanel(tabName, "Graph");
+            AddButton(graphPanel, asm, "Button_Graph", "Relationship\nViewer", "ShowGraphCommand", "graph",
+                "See how the selected elements relate to others: the room they are in, a door's To / From rooms, the host of a hosted family, their space, group, level and type, and what relates to them. Drawn in the model as arrows in each relationship's colour; 1 or 2 hops.");
+            AddButton(graphPanel, asm, "Button_Collections", "Collections", "ShowCollectionsCommand", "collections",
                 "Edit reference collections, e.g. which sign types a sign pack holds and in what order, and what each placed pack overrides (messages, arrows). The collection parameters are locked: they're edited here. Templates of Auto Parameters value rules loop over them.");
 
             // ---- Federator: consultant link comparison + review

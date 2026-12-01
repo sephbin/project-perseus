@@ -44,6 +44,22 @@ namespace ProjectPerseus.federator
             internal bool Thin;               // lighter strokes (Link Sync: rejected changes, set aside)
         }
 
+        /// <summary>
+        /// An arrow between two elements in any colour (Graph panel relationships): from the edge of the from box to the
+        /// edge of the to box, start dot + arrowhead, white halo. Lane fans out arrows joining the same two elements
+        /// (graph/EdgeLanes), in steps of LaneGap paper mm to the left of from -> to.
+        /// </summary>
+        internal struct Link
+        {
+            internal double[] FromMin, FromMax, ToMin, ToMax;   // host coordinates (feet)
+            internal byte R, G, B;
+            internal bool Dashed;             // dashed shaft
+            internal bool Emphasis;           // selected in the panel: heavier stroke, halo in the selection colour
+            internal bool Faded;              // not related to the current focus: thin, pale, no halo
+            internal double Lane;
+            internal string Key;
+        }
+
         /// <summary>Where a badge (or zoomed-out dot) was drawn: host point on the view plane + radius (feet).</summary>
         internal struct BadgeHit
         {
@@ -124,12 +140,34 @@ namespace ProjectPerseus.federator
             {
                 if (doc == null || items == null || items.Count == 0) _layers.Remove(layer);
                 else _layers[layer] = new KeyValuePair<Document, List<Item>>(doc, items);
-                var current = doc ?? _layers.Values.Select(v => v.Key).FirstOrDefault();
-                _doc = current;
-                _items = _layers.Values.Where(v => current != null && v.Key != null && v.Key.IsValidObject && v.Key.Equals(current))
-                                       .SelectMany(v => v.Value).ToList();
-                _version++;
+                Recompute(doc);
             }
+        }
+
+        // Arrow sets per layer ("graph" = Graph panel), drawn with the items for the same document.
+        private readonly Dictionary<string, KeyValuePair<Document, List<Link>>> _linkLayers = new Dictionary<string, KeyValuePair<Document, List<Link>>>();
+        private List<Link> _links = new List<Link>();
+
+        /// <summary>Replaces one layer's arrows; empty / null doc clears the layer.</summary>
+        internal void SetLinks(string layer, Document doc, List<Link> links)
+        {
+            lock (_lock)
+            {
+                if (doc == null || links == null || links.Count == 0) _linkLayers.Remove(layer);
+                else _linkLayers[layer] = new KeyValuePair<Document, List<Link>>(doc, links);
+                Recompute(doc);
+            }
+        }
+
+        // Caller holds _lock. The document drawn = the one just set, else any layer's; only its layers are drawn.
+        private void Recompute(Document preferred)
+        {
+            var current = preferred ?? _layers.Values.Select(v => v.Key).Concat(_linkLayers.Values.Select(v => v.Key)).FirstOrDefault();
+            _doc = current;
+            bool Same(Document d) => current != null && d != null && d.IsValidObject && d.Equals(current);
+            _items = _layers.Values.Where(v => Same(v.Key)).SelectMany(v => v.Value).ToList();
+            _links = _linkLayers.Values.Where(v => Same(v.Key)).SelectMany(v => v.Value).ToList();
+            _version++;
         }
 
         internal int Count { get { lock (_lock) return _items.Count; } }
@@ -139,7 +177,7 @@ namespace ProjectPerseus.federator
         public ExternalServiceId GetServiceId() => ExternalServices.BuiltInExternalServices.DirectContext3DService;
         public string GetName() => "Perseus Federator Changes";
         public string GetVendorId() => "Perseus";
-        public string GetDescription() => "Shows changes between versions of a linked model.";
+        public string GetDescription() => "Shows changes between versions of a linked model, Link Sync changes and Graph relationships.";
         public string GetApplicationId() => ServerId.ToString();
         public string GetSourceId() => string.Empty;
         public bool UsesHandles() => false;
@@ -151,7 +189,7 @@ namespace ProjectPerseus.federator
             {
                 if (!Enabled || view == null) return false;
                 Document doc;
-                lock (_lock) { if (_items.Count == 0) return false; doc = _doc; }
+                lock (_lock) { if (_items.Count == 0 && _links.Count == 0) return false; doc = _doc; }
                 if (doc == null || !doc.IsValidObject || !view.Document.Equals(doc)) return false;
                 switch (view.ViewType)
                 {
@@ -180,27 +218,31 @@ namespace ProjectPerseus.federator
             try
             {
                 List<Item> items;
+                List<Link> links;
                 int version;
-                lock (_lock) { items = _items; version = _version; }
+                lock (_lock) { items = _items; links = _links; version = _version; }
                 long viewKey = view.Id.GetIdValue();
-                if (items.Count == 0) { SetHits(viewKey, null); return; }
+                if (items.Count == 0 && links.Count == 0) { SetHits(viewKey, null); return; }
 
-                List<int> visible = VisibleFor(view, viewKey, items, version);
-                if (visible.Count == 0) { SetHits(viewKey, null); return; }
+                List<int> visible = items.Count > 0 ? VisibleFor(view, viewKey, items, version) : new List<int>();
+                List<int> visibleLinks = links.Count > 0 ? LinksVisibleFor(view, viewKey, links, version) : new List<int>();
+                if (visible.Count == 0 && visibleLinks.Count == 0) { SetHits(viewKey, null); return; }
 
                 var frame = new Frame(view, Place);
-                LogViewOnce(view, viewKey, version, frame, visible.Count);
+                if (visible.Count > 0) LogViewOnce(view, viewKey, version, frame, visible.Count);
 
                 // Level of detail from the live camera: zoomed in = full shapes (only around the visible area when the
                 // view holds too many to build at once), zoomed out / crowded = screen-sized dots with the glyph.
                 var win = CameraWindow(frame);
-                var lod = Choose(viewKey, version, frame, items, visible, win);
+                var lod = visible.Count > 0 ? Choose(viewKey, version, frame, items, visible, win) : new Lod { Build = visible, Key = "links" };
                 string key = $"{version}|{frame.Key}|{lod.Key}";
                 if (!_cache.TryGetValue(viewKey, out var cached) || cached.Key != key || !cached.Value.All(b => b.IsValid()))
                 {
                     if (cached.Value != null) foreach (var b in cached.Value) b.Dispose();
                     var hits = new List<BadgeHit>();
-                    var built = lod.Dots ? BuildDots(items, visible, frame, version, lod.Fpp, hits) : Build(items, lod.Build, frame, version, hits);
+                    var built = visible.Count == 0 ? new List<Batch>()
+                              : lod.Dots ? BuildDots(items, visible, frame, version, lod.Fpp, hits) : Build(items, lod.Build, frame, version, hits);
+                    if (visibleLinks.Count > 0) built.AddRange(BuildLinks(links, visibleLinks, frame));
                     SetHits(viewKey, hits);
                     cached = new KeyValuePair<string, List<Batch>>(key, built);
                     _cache[viewKey] = cached;
@@ -379,6 +421,102 @@ namespace ProjectPerseus.federator
                          $"View covers {extent.Describe()}; changes span z {zLo:F2}..{zHi:F2}, e.g. {string.Join(" ", sample)}");
             }
             return list;
+        }
+
+        private readonly Dictionary<long, KeyValuePair<int, List<int>>> _visibleLinks = new Dictionary<long, KeyValuePair<int, List<int>>>();
+
+        // An arrow is in the view when either end is.
+        private List<int> LinksVisibleFor(View view, long viewKey, List<Link> links, int version)
+        {
+            if (_visibleLinks.TryGetValue(viewKey, out var v) && v.Key == version) return v.Value;
+            var extent = ViewExtent.For(view);
+            var list = new List<int>();
+            for (int i = 0; i < links.Count; i++)
+                if (extent.Contains(P(links[i].FromMin), P(links[i].FromMax)) || extent.Contains(P(links[i].ToMin), P(links[i].ToMax))) list.Add(i);
+            _visibleLinks[viewKey] = new KeyValuePair<int, List<int>>(version, list);
+            return list;
+        }
+
+        private const double LaneGap = 1.6 * Mm;
+
+        /// <summary>Relationship arrows: one colour batch per arrow colour, halos white (selection colour when emphasised).</summary>
+        private List<Batch> BuildLinks(List<Link> links, List<int> visible, Frame f)
+        {
+            var tints = new Dictionary<int, KeyValuePair<Color, Layer3D>>();
+            Layer3D TintOf(byte r, byte g, byte b)
+            {
+                int key = (r << 16) | (g << 8) | b;
+                if (!tints.TryGetValue(key, out var kv)) tints[key] = kv = new KeyValuePair<Color, Layer3D>(new Color(r, g, b), new Layer3D());
+                return kv.Value;
+            }
+            var white = new Layer3D();
+            var selected = new Layer3D();
+            double s = f.S, eps = Layer * s;
+            var t = new List<double>();
+            foreach (int i in visible)
+            {
+                var l = links[i];
+                f.Project(l.FromMin, l.FromMax, out var ra, out double wn1, out double wf1);
+                f.Project(l.ToMin, l.ToMax, out var rb, out double wn2, out double wf2);
+                double w1 = f.Depth(wn1, wf1), w2 = f.Depth(wn2, wf2);
+                Grow(ra, Pad * s * 0.5, 0);
+                Grow(rb, Pad * s * 0.5, 0);
+                Pt a = Centre(ra), b = Centre(rb);
+                var d = b - a; double len = d.Length;
+                byte cr = l.R, cg = l.G, cb = l.B;
+                if (l.Faded) { cr = (byte)(cr + (255 - cr) * 0.55); cg = (byte)(cg + (255 - cg) * 0.55); cb = (byte)(cb + (255 - cb) * 0.55); }
+                var colour = TintOf(cr, cg, cb);
+                double aw = f.Place == Placement.Underneath ? Math.Min(w1, w2) : Math.Max(w1, w2);
+                if (len < 1e-9)
+                {
+                    // Same spot (an element at its room's point): a ring round it says "related here".
+                    t.Clear(); OverlayShapes.Stroke(t, OverlayShapes.Circle(a, 2.2 * Mm * s, 32), true, StrokeHalf * s);
+                    colour.AddTris(f, t, aw);
+                    continue;
+                }
+                if (Math.Abs(l.Lane) > 1e-9)
+                {
+                    var n = new Pt(-d.V / len, d.U / len) * (l.Lane * LaneGap * s);
+                    a = a + n; b = b + n;
+                }
+                if (!OverlayShapes.ClipBetween(a, b, ra, rb, ArrowGap * s, out var from, out var to)) { from = a; to = b; }
+                double span = (to - from).Length;
+                double half = (l.Emphasis ? StrokeHalfEmph : StrokeHalf) * s * (l.Faded ? 0.6 : 1);
+                double head = Math.Min(HeadLen * s, span * 0.45), headHalf = HeadHalf * s * head / (HeadLen * s);
+                if (span < 1e-9) continue;
+                var dir = (to - from) * (1 / span);
+                var halo = l.Emphasis ? selected : white;
+                if (!l.Faded)
+                {
+                    t.Clear();
+                    OverlayShapes.Arrow(t, from, to, half + Halo * s, head + 0.7 * Mm * s, headHalf + 0.5 * Mm * s);
+                    OverlayShapes.Disc(t, from, (StartDot + Halo) * s, 20);
+                    halo.AddTris(f, t, aw - eps);
+                }
+                t.Clear();
+                if (l.Dashed)
+                {
+                    var shaftEnd = to - dir * head;
+                    foreach (var dash in OverlayShapes.Dash(new[] { from, shaftEnd }, false, DashLen * s, GapLen * s))
+                    {
+                        OverlayShapes.Stroke(t, dash, false, half);
+                        colour.AddLine(f, dash, false, aw);
+                    }
+                    OverlayShapes.Arrow(t, to - dir * (head * 1.05), to, half, head, headHalf);
+                }
+                else
+                {
+                    OverlayShapes.Arrow(t, from, to, half, head, headHalf);
+                    colour.AddLine(f, new[] { from, to }, false, aw);
+                }
+                OverlayShapes.Disc(t, from, StartDot * s, 20);
+                colour.AddTris(f, t, aw);
+            }
+            var batches = new List<Batch>();
+            AddBatches(batches, white, new Color(255, 255, 255), lines: false);
+            AddBatches(batches, selected, SelectionColor(), lines: false);
+            foreach (var kv in tints.Values) AddBatches(batches, kv.Value, kv.Key, lines: true);
+            return batches;
         }
 
         // ── View frame: screen axes, scale and the depth limit (cut plane / near clip) ──

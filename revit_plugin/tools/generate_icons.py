@@ -245,13 +245,24 @@ ICONS["collections"] = (
     '<path d="M20 16h5" fill="none" stroke="{a}" stroke-width="1.8"/>'
 )
 
+# ---- Graph: relationship viewer - an element (square) with arrows to two related elements (a room point in cyan)
+ICONS["graph"] = (
+    '<rect x="3.5" y="12" width="8" height="8" rx="1.5" fill="none" stroke="{i}"/>'
+    '<circle cx="25" cy="7.5" r="3.6" fill="none" stroke="{i}" stroke-width="1.8"/>'
+    '<circle cx="25" cy="24.5" r="3.6" fill="none" stroke="{a}" stroke-width="1.9"/>'
+    '<path d="M12.5 13.5L20.6 9" fill="none" stroke="{i}" stroke-width="1.6"/>'
+    '<path d="M17.4 8.2l3.6.6-1.2 3.4" fill="none" stroke="{i}" stroke-width="1.6"/>'
+    '<path d="M12.5 18.5L20.6 23" fill="none" stroke="{a}" stroke-width="1.8"/>'
+    '<path d="M17.4 23.8l3.6-.6-1.2-3.4" fill="none" stroke="{a}" stroke-width="1.8"/>'
+)
+
 GROUPS = [
     ("Sync",         ["upload", "pull_edits", "ownership"]),
     ("Element IDs",  ["edit_rules", "audit_ids", "renumber_ids"]),
     ("Key Schedules",["schedule_manage", "schedule_export", "schedule_import"]),
     ("Violations",   ["violations_toggle", "violations_mode", "violations_list", "freefall"]),
     ("Markers",      ["markers"]),
-    ("Collections",  ["collections"]),
+    ("Graph",        ["graph", "collections"]),
     ("Federator",    ["federator", "family_mapping", "link_sync", "review_views"]),
     ("Setup",        ["project_rules", "settings", "reset_identity", "diagnose", "package_logs", "web_hub", "parameter_naming", "about"]),
 ]
