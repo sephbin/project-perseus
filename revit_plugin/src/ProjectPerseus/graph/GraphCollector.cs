@@ -9,9 +9,12 @@ using Element = Autodesk.Revit.DB.Element;
 namespace ProjectPerseus.graph
 {
     /// <summary>
-    /// The edges around a set of elements (Graph panel "Selection" scope): each seed's outgoing and incoming derived
-    /// edges, optionally a second hop from the elements reached (not through levels / types, which connect everything),
-    /// capped. Also records each node's name, category and anchor (what arrows attach to). API context only.
+    /// The edges the Graph panel shows. Selection scope (Collect): each seed's outgoing and incoming derived edges,
+    /// optionally a second hop from the elements reached (not through levels / types, which connect everything).
+    /// Active view scope (CollectView): the outgoing edges of every element in the view (incoming would only repeat
+    /// them, both ends being in the view, and would mean a search per room). Both keep only seeds passing the panel's
+    /// "Show edges of" filter, record every candidate's category (for its tick list) and are capped. Also records each
+    /// node's name, category and anchor (what arrows attach to). API context only.
     /// </summary>
     internal static class GraphCollector
     {
@@ -19,6 +22,8 @@ namespace ProjectPerseus.graph
         internal const int MaxEdges = 2000;
         /// <summary>Most incoming edges per element (a room with 600 chairs lists the first 300).</summary>
         internal const int MaxIncomingPerNode = 300;
+        /// <summary>Most elements of the active view whose edges are collected.</summary>
+        internal const int MaxViewSeeds = 3000;
 
         internal sealed class Node
         {
@@ -33,10 +38,15 @@ namespace ProjectPerseus.graph
             internal readonly List<GraphEdge> Edges = new List<GraphEdge>();
             internal readonly Dictionary<long, Node> Nodes = new Dictionary<long, Node>();
             internal readonly HashSet<long> Seeds = new HashSet<long>();
+            /// <summary>Category -> count of the candidate elements before the "Show edges of" filter.</summary>
+            internal readonly Dictionary<string, int> CandidateCategories = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            /// <summary>Candidates the filter left out.</summary>
+            internal int FilteredOut;
             internal bool Truncated;
         }
 
-        internal static Result Collect(Document doc, ICollection<ElementId> seeds, int hops)
+        /// <summary>Selection scope: edges around <paramref name="seeds"/> that pass <paramref name="show"/>.</summary>
+        internal static Result Collect(Document doc, ICollection<ElementId> seeds, int hops, NodeFilter show)
         {
             var result = new Result();
             if (doc == null || seeds == null) return result;
@@ -46,7 +56,7 @@ namespace ProjectPerseus.graph
             foreach (var id in seeds)
             {
                 var el = doc.GetElement(id);
-                if (el == null) continue;
+                if (el == null || !Passes(result, el, show)) continue;
                 result.Seeds.Add(id.GetIdValue());
                 frontier.Add(el);
             }
@@ -71,6 +81,50 @@ namespace ProjectPerseus.graph
             return result;
         }
 
+        /// <summary>
+        /// Active view scope: the outgoing edges of the model elements in <paramref name="view"/> (rooms and spaces
+        /// included) that pass <paramref name="show"/>, at most MaxViewSeeds of them.
+        /// </summary>
+        internal static Result CollectView(Document doc, View view, NodeFilter show)
+        {
+            var result = new Result();
+            if (doc == null || view == null) return result;
+            var rel = new DerivedRelations(doc);
+            var seen = new HashSet<string>();
+            IEnumerable<Element> inView;
+            try { inView = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType(); }
+            catch (Exception ex)
+            {
+                logging.Log.Info($"[Graph] elements of view '{view.Name}': {ex.Message}");
+                return result;
+            }
+            foreach (var el in inView)
+            {
+                var cat = el.Category;
+                if (cat == null || cat.CategoryType != CategoryType.Model || el.ViewSpecific) continue;
+                if (!Passes(result, el, show)) continue;
+                if (result.Seeds.Count >= MaxViewSeeds) { result.Truncated = true; break; }
+                result.Seeds.Add(el.Id.GetIdValue());
+                foreach (var (key, to) in rel.Outgoing(el)) AddEdge(result, seen, key, el, to);
+                if (result.Edges.Count >= MaxEdges) { result.Truncated = true; break; }
+            }
+            return result;
+        }
+
+        // Counts the candidate's category for the tick list, then applies the filter (name only read when it has text).
+        private static bool Passes(Result r, Element el, NodeFilter show)
+        {
+            string cat = CategoryOf(el);
+            r.CandidateCategories.TryGetValue(cat, out int n);
+            r.CandidateCategories[cat] = n + 1;
+            if (show == null || show.IsEmpty) return true;
+            bool ok = show.Text.Trim().Length == 0 ? show.Matches(cat, "") : show.Matches(cat, Describe(el));
+            if (!ok) r.FilteredOut++;
+            return ok;
+        }
+
+        internal static string CategoryOf(Element el) => el.Category?.Name ?? (el is ElementType ? "Type" : "");
+
         private static bool AddEdge(Result r, HashSet<string> seen, string key, Element from, Element to)
         {
             if (from == null || to == null || r.Edges.Count >= MaxEdges) return false;
@@ -89,7 +143,7 @@ namespace ProjectPerseus.graph
         {
             long id = el.Id.GetIdValue();
             if (r.Nodes.TryGetValue(id, out var n)) return n;
-            n = new Node { Id = id, Name = Describe(el), Category = el.Category?.Name ?? (el is ElementType ? "Type" : "") };
+            n = new Node { Id = id, Name = Describe(el), Category = CategoryOf(el) };
             Anchor(el, n);
             r.Nodes[id] = n;
             return n;

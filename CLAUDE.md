@@ -227,9 +227,13 @@ ProjectPerseus/
 │   │                             the panel shows exactly what templates read), Outgoing(el), Incoming(target, cap) = a room's / space's
 │   │                             elements + doors (bbox search), a host's hosted families, a type's instances, a group's members (levels not searched).
 │   ├── EdgeLanes.cs              Pure: sideways lanes for arrows joining the same two elements (centred on 0, signed per direction). Tested.
-│   ├── GraphCollector.cs         Edges around a set of elements (Selection scope): 1 or 2 hops (not through level / type hubs), caps
-│   │                             (2000 edges, 300 incoming per element); nodes with name, category and arrow anchor (rooms / spaces: their
-│   │                             point; else model bbox); host edges end at the nearest point of the host's location line.
+│   ├── GraphCollector.cs         Collect = Selection scope: edges around the seeds, 1 or 2 hops (not through level / type hubs), caps
+│   │                             (2000 edges, 300 incoming per element); CollectView = Active view scope: outgoing edges of the view's model
+│   │                             elements (max 3000). Seeds must pass the "Show edges of" NodeFilter; CandidateCategories feed its tick list.
+│   │                             Nodes with name, category and arrow anchor (rooms / spaces: their point; else model bbox); host edges end
+│   │                             at the nearest point of the host's location line.
+│   ├── NodeFilter.cs             Pure: Graph panel element filter = unticked categories + name text (comma = any of, !term = not; terms
+│   │                             also match the category). Used for "Show edges of" (seeds) and the From / To ends. Tested (GraphTest).
 │   ├── GraphScene.cs             Edges -> federator/ChangeHighlightServer Links on the "graph" layer (type colour, lanes, selected rows bold,
 │   │                             the rest faded). Clear() on close.
 │   └── GraphController.cs        Startup-subscribed SelectionChanged / ViewActivated / DocumentChanged -> ui/GraphWindow when open.
@@ -425,8 +429,9 @@ ProjectPerseus/
 │   ├── ParameterNamingWindow.cs  NEW (2026-11-23). Modal code-only WPF editor of the naming convention (This model / Project /
 │   │                             Server-wide; GET / PUT api/source/<guid>/parameter-naming/?layer=, adopt server-wide = POST &action=adopt)
 │   │                             via auth/PairingSession (Put / Post). "Rename parameters…" closes with RenameRequested. No Revit API.
-│   ├── GraphWindow.cs            NEW (2026-12-01). Modeless code-only WPF "Graph": relationships around the Revit selection (Pin keeps
-│   │                             them), 1 / 2 hops, relationship list = legend (tick to show; Level / Type off by default), edge grid grouped
+│   ├── GraphWindow.cs            NEW (2026-12-01). Modeless code-only WPF "Graph": scope Selection (Pin keeps it, 1 / 2 hops) or Active
+│   │                             view; filters Show edges of / From / To (ui/MultiPick categories + name text, graph/NodeFilter);
+│   │                             relationship list = legend (tick to show; Level / Type off by default), edge grid grouped
 │   │                             Outgoing / Incoming / Second hop + search; selected rows bold in the model; double-click = zoom both ends,
 │   │                             right-click = select an end (the panel follows: walk the graph). Show in model -> graph/GraphScene.
 │   │                             Re-collects on selection / document change (debounced, DocumentSettle). Model work via OwnershipUiEvent.

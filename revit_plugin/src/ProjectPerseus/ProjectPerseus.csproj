@@ -305,6 +305,7 @@
     <Compile Include="graph\GraphCollector.cs" />
     <Compile Include="graph\GraphController.cs" />
     <Compile Include="graph\GraphScene.cs" />
+    <Compile Include="graph\NodeFilter.cs" />
     <Compile Include="models\GraphEdge.cs" />
     <Compile Include="models\GraphEdgeType.cs" />
     <Compile Include="ui\GraphWindow.cs" />

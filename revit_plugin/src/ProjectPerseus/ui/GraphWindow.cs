@@ -20,9 +20,11 @@ using ARDB = Autodesk.Revit.DB;
 namespace ProjectPerseus.ui
 {
     /// <summary>
-    /// Modeless "Graph" panel (GRAPH_PLAN.md stage 1; ribbon panel Graph > Relationships). Shows the relationships
-    /// around the Revit selection: Revit's own (graph/DerivedEdgeTypes: in room, to / from room, hosted by, in space,
-    /// in group, on level, of type), 1 or 2 hops, grouped Outgoing / Incoming / Second hop, and draws them in the model
+    /// Modeless "Graph" panel (GRAPH_PLAN.md stage 1; ribbon panel Graph > Relationship Viewer). Shows Revit's own
+    /// relationships (graph/DerivedEdgeTypes: in room, to / from room, hosted by, in space, in group, on level, of type)
+    /// around the Revit selection (1 or 2 hops) or for every element of the active view, filtered three ways
+    /// (graph/NodeFilter: which elements show their edges, and the From / To ends of each edge: category ticks + name
+    /// text), grouped Outgoing / Incoming / Second hop, and draws them in the model
     /// as arrows in each relationship's colour (graph/GraphScene). The relationship list doubles as the legend: tick
     /// to show. Rows selected here are drawn bold; double-click zooms to both ends; right-click selects either end
     /// (the panel then follows that selection, so you can walk the graph). Pin keeps the current elements.
@@ -42,7 +44,11 @@ namespace ProjectPerseus.ui
         private static readonly HashSet<string> Hidden = new HashSet<string>(
             DerivedEdgeTypes.All.Where(t => !DerivedEdgeTypes.OnByDefault(t.Key)).Select(t => t.Key));
         private static int _hops = 1;
+        private static bool _viewScope;
         private static bool _showInModel = true;
+        private static readonly NodeFilter ShowFilter = new NodeFilter();
+        private static readonly NodeFilter FromFilter = new NodeFilter();
+        private static readonly NodeFilter ToFilter = new NodeFilter();
         private static double? _left, _top, _width, _height;
 
         private ARDB.Document _doc;
@@ -57,7 +63,10 @@ namespace ProjectPerseus.ui
         private readonly TextBlock _header, _status;
         private readonly TextBox _search;
         private readonly CheckBox _pin, _show;
-        private readonly ComboBox _hopBox;
+        private readonly ComboBox _hopBox, _scopeBox;
+        private readonly MultiPick _showPick, _fromPick, _toPick;
+        private readonly TextBox _showText, _fromText, _toText;
+        private readonly List<string> _showKeys = new List<string>(), _fromKeys = new List<string>(), _toKeys = new List<string>();
         private readonly DispatcherTimer _collectTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
 
         /// <summary>One listed edge.</summary>
@@ -118,6 +127,11 @@ namespace ProjectPerseus.ui
             _show.Click += (s, e) => { _showInModel = _show.IsChecked == true; OwnershipUiEvent.Run(Draw); };
             DockPanel.SetDock(_show, Dock.Right);
             top.Children.Add(_show);
+            _scopeBox = new ComboBox { Width = 110, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+                                       ToolTip = "Selection: the selected elements' relationships (both ways). Active view: the relationships of every element in the view that passes 'Show edges of'." };
+            _scopeBox.Items.Add("Selection");
+            _scopeBox.Items.Add("Active view");
+            _scopeBox.SelectedIndex = _viewScope ? 1 : 0;
             _hopBox = new ComboBox { Width = 80, VerticalAlignment = VerticalAlignment.Center, ToolTip = "1 hop: the selected elements' own relationships. 2 hops: also those of the elements they relate to (not through levels or types)." };
             _hopBox.Items.Add("1 hop");
             _hopBox.Items.Add("2 hops");
@@ -125,6 +139,14 @@ namespace ProjectPerseus.ui
             _hopBox.SelectionChanged += (s, e) => { _hops = _hopBox.SelectedIndex == 1 ? 2 : 1; OwnershipUiEvent.Run(Collect); };
             DockPanel.SetDock(_hopBox, Dock.Right);
             top.Children.Add(_hopBox);
+            _scopeBox.SelectionChanged += (s, e) =>
+            {
+                _viewScope = _scopeBox.SelectedIndex == 1;
+                UpdateScopeControls();
+                OwnershipUiEvent.Run(Collect);
+            };
+            DockPanel.SetDock(_scopeBox, Dock.Right);
+            top.Children.Add(_scopeBox);
             _pin = new CheckBox { Content = "Pin", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0),
                                   ToolTip = "Keep showing these elements when the Revit selection changes" };
             _pin.Click += (s, e) => TogglePin();
@@ -134,6 +156,19 @@ namespace ProjectPerseus.ui
             top.Children.Add(_header);
             DockPanel.SetDock(top, Dock.Top);
             root.Children.Add(top);
+
+            // ── filters: which elements show their edges, and the From / To ends ──
+            var filters = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            filters.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            filters.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            filters.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            const string textTip = "Name contains (comma = any of; !word = not), e.g. office, meeting, !store. Also matches the category.";
+            _showPick = FilterRow(filters, 0, "Show edges of", "Only these elements show their relationships (the selection or, in Active view, every element of the view)",
+                                  textTip, ShowFilter, out _showText, () => Schedule(400));
+            _fromPick = FilterRow(filters, 1, "From", "Only relationships whose 'from' element passes", textTip, FromFilter, out _fromText, AfterEndFilter);
+            _toPick = FilterRow(filters, 2, "To", "Only relationships whose 'to' element passes", textTip, ToFilter, out _toText, AfterEndFilter);
+            DockPanel.SetDock(filters, Dock.Top);
+            root.Children.Add(filters);
 
             // ── bottom: status ──
             _status = new TextBlock { Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
@@ -219,20 +254,82 @@ namespace ProjectPerseus.ui
                     try { a.ActiveUIDocument?.RefreshActiveView(); } catch { /* no view */ }
                 });
             };
+            UpdateScopeControls();
             FillTypes();
         }
+
+        // One filter row: label, category tick list, name text. Ticks / text update the NodeFilter, then onChange.
+        private MultiPick FilterRow(Grid grid, int row, string label, string tip, string textTip, NodeFilter filter, out TextBox text, Action onChange)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var l = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 4), ToolTip = tip };
+            Grid.SetRow(l, row); Grid.SetColumn(l, 0);
+            grid.Children.Add(l);
+            var pick = new MultiPick(200) { ToolTip = "Categories (" + tip.ToLowerInvariant() + ")" };
+            Grid.SetRow(pick, row); Grid.SetColumn(pick, 1);
+            grid.Children.Add(pick);
+            var box = new TextBox { Text = filter.Text, Margin = new Thickness(0, 0, 0, 4), VerticalContentAlignment = VerticalAlignment.Center, ToolTip = textTip };
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            timer.Tick += (s, e) => { timer.Stop(); filter.Text = box.Text; onChange(); };
+            box.TextChanged += (s, e) => { timer.Stop(); timer.Start(); };
+            Grid.SetRow(box, row); Grid.SetColumn(box, 2);
+            grid.Children.Add(box);
+            pick.Changed += () =>
+            {
+                var keys = pick == _showPick ? _showKeys : pick == _fromPick ? _fromKeys : _toKeys;
+                filter.SetHidden(keys.Where(k => !pick.IsTicked(k)).Concat(filter.HiddenCategories.Where(k => !keys.Contains(k))).ToList());
+                onChange();
+            };
+            text = box;
+            return pick;
+        }
+
+        private void AfterEndFilter()
+        {
+            FillAll();
+            OwnershipUiEvent.Run(Draw);
+        }
+
+        private void UpdateScopeControls()
+        {
+            _hopBox.IsEnabled = !_viewScope;
+            _pin.IsEnabled = !_viewScope;
+            if (_viewScope && _pin.IsChecked == true) { _pin.IsChecked = false; _pinned = null; }
+        }
+
+        // Category tick lists: "Show edges of" = the candidates before filtering; From / To = the ends of the edges.
+        private void FillPicks()
+        {
+            void Fill(MultiPick pick, List<string> keys, NodeFilter filter, IEnumerable<KeyValuePair<string, int>> cats)
+            {
+                var list = cats.Where(c => !string.IsNullOrEmpty(c.Key)).OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase).ToList();
+                keys.Clear();
+                keys.AddRange(list.Select(c => c.Key));
+                pick.SetItems(list.Select(c => new MultiPick.Item(c.Key, $"{c.Key} ({c.Value})")));
+                foreach (var k in keys) pick.SetTicked(k, !filter.HiddenCategories.Contains(k));
+            }
+            var edges = _result?.Edges ?? new List<GraphEdge>();
+            Fill(_showPick, _showKeys, ShowFilter, _result?.CandidateCategories ?? new Dictionary<string, int>());
+            Fill(_fromPick, _fromKeys, FromFilter, edges.GroupBy(e => e.FromCategory ?? "").Select(g => new KeyValuePair<string, int>(g.Key, g.Count())));
+            Fill(_toPick, _toKeys, ToFilter, edges.GroupBy(e => e.ToCategory ?? "").Select(g => new KeyValuePair<string, int>(g.Key, g.Count())));
+        }
+
+        /// <summary>The edge's type is ticked and both its ends pass the From / To filters.</summary>
+        private static bool Shown(GraphEdge e) =>
+            !Hidden.Contains(e.TypeKey) && FromFilter.Matches(e.FromCategory, e.FromName) && ToFilter.Matches(e.ToCategory, e.ToName);
 
         // ── Revit events (API context, via graph/GraphController) ──────────────
 
         internal void OnRevitSelection(ARDB.Document doc, ICollection<ARDB.ElementId> ids)
         {
-            if (_pinned != null) return;
+            if (_pinned != null || _viewScope) return;
             Schedule(220);
         }
 
         internal void OnViewActivated(ARDB.Document doc)
         {
-            if (_doc != null && doc != null && doc.Equals(_doc)) return;   // same model: the arrows follow by themselves
+            // Same model: the arrows follow by themselves, unless the panel lists the active view's elements.
+            if (!_viewScope && _doc != null && doc != null && doc.Equals(_doc)) return;
             _pinned = null;
             _pin.IsChecked = false;
             Schedule(220);
@@ -269,18 +366,22 @@ namespace ProjectPerseus.ui
             if (!DocumentSettle.IsSettled(doc)) { Schedule(1500); return; }   // saving / syncing: read later
             if (_doc != null && !_doc.Equals(doc)) _pinned = null;
             _doc = doc;
-            var seeds = _pinned != null
-                ? _pinned.Select(RevitExtensions.CreateId).ToList()
+            var seeds = _viewScope ? new List<ARDB.ElementId>()
+                : _pinned != null ? _pinned.Select(RevitExtensions.CreateId).ToList()
                 : uidoc.Selection.GetElementIds().ToList();
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            try { _result = GraphCollector.Collect(doc, seeds, _hops); }
+            try
+            {
+                _result = _viewScope ? GraphCollector.CollectView(doc, uidoc.ActiveView, ShowFilter)
+                                     : GraphCollector.Collect(doc, seeds, _hops, ShowFilter);
+            }
             catch (Exception ex)
             {
                 Log.Warn($"[Graph] collect failed: {ex.Message}");
                 _result = null;
             }
             if (clock.ElapsedMilliseconds > 500) Log.Info($"[Graph] collected {_result?.Edges.Count ?? 0} edge(s) around {seeds.Count} element(s) in {clock.ElapsedMilliseconds} ms");
-            _header.Text = HeaderText(doc, seeds);
+            _header.Text = _viewScope ? $"Active view: {uidoc.ActiveView?.Name} — {_result?.Seeds.Count ?? 0} element(s)" : HeaderText(doc, seeds);
             FillAll();
             Draw(app);
         }
@@ -299,6 +400,7 @@ namespace ProjectPerseus.ui
 
         private void FillAll()
         {
+            FillPicks();
             FillTypes();
             FillRows();
         }
@@ -314,7 +416,7 @@ namespace ProjectPerseus.ui
                 {
                     foreach (var e in _result.Edges)
                     {
-                        if (Hidden.Contains(e.TypeKey)) continue;
+                        if (!Shown(e)) continue;
                         var type = DerivedEdgeTypes.Get(e.TypeKey);
                         bool fromSeed = _result.Seeds.Contains(e.FromId), toSeed = _result.Seeds.Contains(e.ToId);
                         _rows.Add(new EdgeRow
@@ -341,7 +443,10 @@ namespace ProjectPerseus.ui
         private void FillTypes()
         {
             _typeList.Children.Clear();
-            var counts = (_result?.Edges ?? new List<GraphEdge>()).GroupBy(e => e.TypeKey).ToDictionary(g => g.Key, g => g.Count());
+            // Counts after the From / To filters, so the legend says what the list would show.
+            var counts = (_result?.Edges ?? new List<GraphEdge>())
+                .Where(e => FromFilter.Matches(e.FromCategory, e.FromName) && ToFilter.Matches(e.ToCategory, e.ToName))
+                .GroupBy(e => e.TypeKey).ToDictionary(g => g.Key, g => g.Count());
             foreach (var t in DerivedEdgeTypes.All)
             {
                 counts.TryGetValue(t.Key, out int n);
@@ -393,14 +498,17 @@ namespace ProjectPerseus.ui
             int listed = _rows.Count, total = _result.Edges.Count;
             int drawable = _rows.Count(r => DerivedEdgeTypes.Get(r.Edge.TypeKey)?.Drawable == true);
             string text = $"{listed} relationship(s) listed";
-            if (total > listed) text += $", {total - listed} hidden";
+            if (total > listed) text += $", {total - listed} filtered out";
+            if (_result.FilteredOut > 0) text += $"; {_result.FilteredOut} element(s) not showing their edges (Show edges of)";
             if (_showInModel) text += $"; {drawable} drawn in the model";
             text += ". Double-click a row to zoom to both ends; right-click to select an end.";
             _status.Text = text;
             _status.Foreground = Muted;
             if (_result.Truncated)
             {
-                _status.Text += $" Not everything is listed: at most {GraphCollector.MaxIncomingPerNode} incoming per element and {GraphCollector.MaxEdges} in all.";
+                _status.Text += _viewScope
+                    ? $" Not everything is listed: at most {GraphCollector.MaxViewSeeds} elements and {GraphCollector.MaxEdges} relationships; narrow 'Show edges of'."
+                    : $" Not everything is listed: at most {GraphCollector.MaxIncomingPerNode} incoming per element and {GraphCollector.MaxEdges} in all.";
                 _status.Foreground = WarnBrush;
             }
         }
@@ -416,7 +524,7 @@ namespace ProjectPerseus.ui
                 else
                 {
                     var emphasised = new HashSet<string>(Selected().Select(r => r.Edge.Key));
-                    GraphScene.Show(_doc, _result, _result.Edges.Where(e => !Hidden.Contains(e.TypeKey)), DerivedEdgeTypes.Get, emphasised);
+                    GraphScene.Show(_doc, _result, _result.Edges.Where(Shown), DerivedEdgeTypes.Get, emphasised);
                 }
                 app?.ActiveUIDocument?.RefreshActiveView();
             }
