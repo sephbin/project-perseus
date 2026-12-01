@@ -18,11 +18,14 @@ namespace ProjectPerseus.graph
         private readonly Dictionary<string, GraphEdgeType> _byKey = new Dictionary<string, GraphEdgeType>();
         internal IReadOnlyList<GraphEdgeType> All { get; }
         internal IReadOnlyList<CollectionDto> Collections { get; }
+        /// <summary>The server list it was built from (null when none): graph/GraphIndex rebuilds when it changes.</summary>
+        internal EdgeTypesDto Source { get; }
 
-        private EdgeTypeCatalog(List<GraphEdgeType> all, List<CollectionDto> collections)
+        private EdgeTypeCatalog(List<GraphEdgeType> all, List<CollectionDto> collections, EdgeTypesDto source)
         {
             All = all;
             Collections = collections;
+            Source = source;
             foreach (var t in all) _byKey[t.Key] = t;
         }
 
@@ -50,7 +53,7 @@ namespace ProjectPerseus.graph
                                   (string.IsNullOrWhiteSpace(c.Description) ? "" : $" ({c.Description})") + ". Edit members in the Collections window.",
                 });
             }
-            return new EdgeTypeCatalog(all, cols);
+            return new EdgeTypeCatalog(all, cols, authored);
         }
 
         internal GraphEdgeType Get(string key) => key != null && _byKey.TryGetValue(key, out var t) ? t : null;

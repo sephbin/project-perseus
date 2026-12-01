@@ -1,7 +1,7 @@
 # Graph — relationships between elements
 
-Started 2026-12-01. New feature set, new version line (see "Version" below). Status: **stages 1 + 2 built (1.4.x,
-2026-12-01)**, stage 3 (authored edges + templates) next.
+Started 2026-12-01. New feature set, new version line (see "Version" below). Status: **stages 1-3 built (1.4.x,
+2026-12-01)**, stage 3b (Perseus Grasshopper components) next.
 
 The Graph feature set is about relationships between elements: the ones Revit already knows (door -> To Room,
 furniture -> containing room, hosted family -> host, element -> level / type / group) and ones Revit has no way to
@@ -310,6 +310,28 @@ dashes, discs). This is also the first step of CLAUDE.md §6.4 P8 (shared scene 
   between types = listed only), `ui/EdgeTypesWindow` + `commands/EditEdgeTypesCommand` (ribbon Graph > Relationship
   Types, icon `edge_types`), filter suggestions from `ElementFacts.ModelSample` (per-category sample of the model).
 - Authored types show in the Relationship Viewer legend (no edges can exist until stage 3).
+
+### Stage 3 as built (2026-12-01)
+
+- Plugin data: `graph/EdgeLog` (schema `PerseusGraphEdgeEvents`, one DataStorage per edit, `models/GraphEdgeEvent`:
+  `{id, t, op, f, to, n, by, at}`, UniqueIds) + `graph/EdgeFold` (pure fold; single-from types replace; remove without
+  `to` clears the type; Snapshot for later compaction).
+- Parameter store: `graph/ParameterEdgeStore` ("id|name" single, JSON list multi; parameter created on first use on the
+  From filter's categories, naming key `graph.<key>`; reads only the bound categories).
+- `graph/GraphIndex`: both stores always read (so a storage change never hides anything; misplaced edges listed and
+  movable), statuses ok / stale / broken / cardinality, rebuilt lazily after any change, sync or Reload Latest.
+- `graph/EdgeEditor`: the single write path (filters, self, cardinality, checkouts for the parameter store, one
+  transaction, both ends queued for Auto Parameters). Store moves: Relationship Viewer "Move", and offered by
+  Relationship Types after a save that changed a type's storage.
+- Relationship Viewer: Connect ▾ / Re-point… / Remove / Move, authored edges listed both ways (missing targets as
+  "⚠ missing: name", not drawn), statuses on rows.
+- Templates (Jinja value rules): `{{ ServesRoom.Number }}` / chains for a single end, `{% for s in ServedBy %}` for a
+  list end; dependencies on the other ends; relationship snippets in the Auto Parameters token menu.
+- Not done in stage 3 (moved): single-brace Perseus tokens `{ServesRoom.Number}` (would need the plugin's and the
+  server's token validation loosened; Jinja covers it); plugin-data relationships in the sync payload (needs a server
+  ingest endpoint; Django gets parameter-store ones through the normal payload); compaction of records (stage 5 Audit);
+  refreshing templates on the other ends after OTHER users' plugin-data edits arrive with a sync (their own edits and
+  parameter-store edits are covered).
 
 ## Version
 

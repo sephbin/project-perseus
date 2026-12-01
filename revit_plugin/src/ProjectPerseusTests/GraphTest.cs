@@ -124,6 +124,135 @@ namespace ProjectPerseusTests
             Assert.IsNull(o["from_filter"]["IsGroup"]);
         }
 
+        // ── EdgeFold (plugin-data relationships) ─────────────────────────────
+
+        private static GraphEdgeEvent Ev(int minute, string op, string type, string from, string to = null, string id = null) =>
+            new GraphEdgeEvent { Id = id ?? $"e{minute}", Op = op, Type = type, From = from, To = to, ToName = to, Utc = new DateTime(2026, 12, 1, 10, minute, 0, DateTimeKind.Utc) };
+
+        private static readonly Func<string, bool> ServesIsSingle = k => k == "serves";
+
+        [TestMethod]
+        public void FoldAddsAndRemoves()
+        {
+            var edges = EdgeFold.Fold(new[]
+            {
+                Ev(1, GraphEdgeEvent.Add, "feeds", "a", "x"),
+                Ev(2, GraphEdgeEvent.Add, "feeds", "a", "y"),
+                Ev(3, GraphEdgeEvent.Remove, "feeds", "a", "x"),
+            }, ServesIsSingle);
+            Assert.AreEqual(1, edges.Count);
+            Assert.AreEqual("y", edges[0].To);
+        }
+
+        [TestMethod]
+        public void FoldSingleFromReplacesTheOldTarget()
+        {
+            var edges = EdgeFold.Fold(new[]
+            {
+                Ev(1, GraphEdgeEvent.Add, "serves", "sign1", "room1"),
+                Ev(2, GraphEdgeEvent.Add, "serves", "sign1", "room2"),
+                Ev(3, GraphEdgeEvent.Add, "serves", "sign2", "room1"),
+            }, ServesIsSingle);
+            Assert.AreEqual(2, edges.Count);
+            Assert.AreEqual("room2", edges.Single(e => e.From == "sign1").To);
+        }
+
+        [TestMethod]
+        public void FoldRemoveWithoutTargetClearsTheType()
+        {
+            var edges = EdgeFold.Fold(new[]
+            {
+                Ev(1, GraphEdgeEvent.Add, "feeds", "a", "x"),
+                Ev(2, GraphEdgeEvent.Add, "feeds", "a", "y"),
+                Ev(3, GraphEdgeEvent.Add, "other", "a", "z"),
+                Ev(4, GraphEdgeEvent.Remove, "feeds", "a"),
+            }, ServesIsSingle);
+            Assert.AreEqual(1, edges.Count);
+            Assert.AreEqual("other", edges[0].Type);
+        }
+
+        [TestMethod]
+        public void FoldIsTheSameWhateverOrderRecordsArrive()
+        {
+            var events = new List<GraphEdgeEvent>
+            {
+                Ev(5, GraphEdgeEvent.Remove, "serves", "s", "r1"),
+                Ev(1, GraphEdgeEvent.Add, "serves", "s", "r1"),
+                Ev(3, GraphEdgeEvent.Add, "serves", "s", "r2", id: "b"),
+                Ev(3, GraphEdgeEvent.Add, "serves", "s", "r3", id: "a"),   // same minute: id decides (a before b)
+            };
+            var one = EdgeFold.Fold(events, ServesIsSingle);
+            events.Reverse();
+            var two = EdgeFold.Fold(events, ServesIsSingle);
+            Assert.AreEqual("r2", one.Single().To);
+            Assert.AreEqual(one.Single().Key, two.Single().Key);
+        }
+
+        [TestMethod]
+        public void SnapshotRebuildsTheSameEdges()
+        {
+            var edges = EdgeFold.Fold(new[] { Ev(1, GraphEdgeEvent.Add, "feeds", "a", "x"), Ev(2, GraphEdgeEvent.Add, "feeds", "b", "y") }, ServesIsSingle);
+            var again = EdgeFold.Fold(EdgeFold.Snapshot(edges), ServesIsSingle);
+            CollectionAssert.AreEquivalent(edges.Select(e => e.Key).ToList(), again.Select(e => e.Key).ToList());
+            Assert.IsTrue(EdgeFold.SingleFrom("many_to_one") && EdgeFold.SingleFrom("one_to_one") && !EdgeFold.SingleFrom("one_to_many"));
+            Assert.IsTrue(EdgeFold.SingleTo("one_to_many") && !EdgeFold.SingleTo("many_to_one"));
+        }
+
+        // ── templates reading relationships (util/JinjaTemplate) ─────────────
+
+        // Objects are strings; Related answers relationship names too (as ids/RelatedValueResolver does).
+        private sealed class EdgeModel : JinjaTemplate.IObjectSource
+        {
+            public readonly Dictionary<string, Dictionary<string, object>> Params = new Dictionary<string, Dictionary<string, object>>();
+            public readonly Dictionary<string, string> Single = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // "from|Name" -> to
+            public readonly Dictionary<string, List<string>> Many = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            public object Related(object from, string kind) =>
+                kind == "Element" ? from : Single.TryGetValue(from + "|" + kind, out var to) ? to : null;
+            public IDictionary<string, object> Parameters(object obj) => Params.TryGetValue((string)obj, out var p) ? p : null;
+            public IList<JinjaTemplate.Member> RelatedMany(object from, string name) =>
+                Many.TryGetValue(from + "|" + name, out var l) ? l.Select((x, i) => new JinjaTemplate.Member { Handle = x, Slot = i + 1 }).ToList() : null;
+        }
+
+        private static string RenderEdge(EdgeModel m, string template, string element)
+        {
+            var t = JinjaTemplate.Parse(template, out string err);
+            Assert.IsNotNull(t, err);
+            Assert.IsTrue(t.TryRender(m, element, null, out string result, out err), err);
+            return result;
+        }
+
+        private static EdgeModel SignModel()
+        {
+            var m = new EdgeModel();
+            m.Params["sign1"] = new Dictionary<string, object> { ["Name"] = "Exit sign", ["Mark"] = "S1", ["ServesRoom"] = "a parameter" };
+            m.Params["sign2"] = new Dictionary<string, object> { ["Name"] = "Room sign", ["Mark"] = "S2" };
+            m.Params["room"] = new Dictionary<string, object> { ["Name"] = "Office", ["Number"] = "101" };
+            m.Params["L1"] = new Dictionary<string, object> { ["Name"] = "Level 01" };
+            m.Single["sign1|ServesRoom"] = "room";
+            m.Single["room|Level"] = "L1";
+            m.Many["room|ServedBy"] = new List<string> { "sign1", "sign2" };
+            return m;
+        }
+
+        [TestMethod]
+        public void TemplateReadsASingleRelationshipAsAnObject()
+        {
+            var m = SignModel();
+            Assert.AreEqual("101 Office", RenderEdge(m, "{{ ServesRoom.Number }} {{ ServesRoom.Name }}", "sign1"));
+            Assert.AreEqual("Level 01", RenderEdge(m, "{{ ServesRoom.Level.Name }}", "sign1"));
+            Assert.AreEqual("101", RenderEdge(m, "{{ Element.ServesRoom.Number }}", "sign1"));
+            // No relationship: renders as nothing (the value is cleared), not the parameter of that name on another element.
+            Assert.AreEqual("", RenderEdge(m, "{{ ServesRoom.Number }}", "sign2"));
+        }
+
+        [TestMethod]
+        public void TemplateLoopsOverARelationshipWithSeveralEnds()
+        {
+            var m = SignModel();
+            Assert.AreEqual("S1, S2", RenderEdge(m, "{% for s in ServedBy %}{{ s.Mark }}{% unless forloop.last %}, {% endunless %}{% endfor %}", "room"));
+            Assert.AreEqual("2", RenderEdge(m, "{{ ServedBy | size }}", "room"));
+        }
+
         [TestMethod]
         public void EdgeKeyIsTypeFromTo()
         {

@@ -225,6 +225,22 @@ namespace ProjectPerseus.ui
                 mi.Click += (s, e) => InsertToken(token);
                 tokenMenu.Items.Add(mi);
             }
+            // Graph relationship types of this model (value rules, Jinja): an object for a single end, a loop otherwise.
+            var edgeTypes = graph.EdgeTypesCache.Get(_sourceGuid)?.EdgeTypes ?? new List<models.GraphEdgeType>();
+            if (edgeTypes.Count > 0) tokenMenu.Items.Add(new Separator());
+            foreach (var et in edgeTypes)
+            {
+                foreach (var (name, inverse) in new[] { (et.Name, false), (et.InverseName, true) })
+                {
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    string snippet = graph.GraphIndex.IsSingle(et, inverse)
+                        ? "{{ " + name + ".Name }}"
+                        : "{% for x in " + name + " %}{{ x.Name }}{% unless forloop.last %}, {% endunless %}{% endfor %}";
+                    var mi = new MenuItem { Header = snippet, FontFamily = Mono, ToolTip = (inverse ? et.InverseLabel : et.Label) + " (relationship)" };
+                    mi.Click += (s, e) => InsertToken(snippet);
+                    tokenMenu.Items.Add(mi);
+                }
+            }
             tokenBtn.Click += (s, e) => { tokenMenu.PlacementTarget = tokenBtn; tokenMenu.IsOpen = true; };
             tokenBtn.HorizontalAlignment = HorizontalAlignment.Left;
             var patternBox = new StackPanel();

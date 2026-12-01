@@ -168,6 +168,14 @@ namespace ProjectPerseus.ids
                 var named = c.Jinja.Mentions(resolver.CollectionNames);
                 if (named.Count > 0) resolver.AddCollectionDependencies(el, named, deps);
             }
+            // Authored relationships the template reads ({{ ServesRoom.Number }}, {% for s in ServedBy %}): the elements
+            // at their other end.
+            var edgeNames = resolver.EdgeNames.ToList();
+            if (edgeNames.Count > 0)
+            {
+                var named = c.Jinja.Mentions(edgeNames);
+                if (named.Count > 0) resolver.AddEdgeDependencies(el, named, deps);
+            }
         }
 
         /// <summary>

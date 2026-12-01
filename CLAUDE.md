@@ -197,6 +197,8 @@ ProjectPerseus/
 │   │                             Reference collections (2026-11-24): IObjectSource.RelatedMany -> Member list; {% for s in Signs %},
 │   │                             Signs[0], Type.Signs; members = member params + instance overrides, slot / id / stale / overridden / base.
 │   │                             Mentions(names) = collection names a template uses (dependencies).
+│   │                             Graph relationships (2026-12-01): a non-built-in name asks source.Related(handle, name) first (single
+│   │                             end -> object: {{ ServesRoom.Number }}), then RelatedMany (list: {% for s in ServedBy %}).
 │   │                             | render = a member value that is itself a template, rendered for the element being filled in
 │   │                             (UsesRender -> IdAssigner adds every related object as a dependency).
 │   │                             Bare names ({{ Mark }}) = the element's parameter, else its type's (IdAssigner: type always a dependency).
@@ -224,8 +226,21 @@ ProjectPerseus/
 │   └── ParameterNameRecords.cs   Plugin data (append-only, newest per key) of the name each key has in this model; written when
 │                                 SharedParameterManager creates a keyed parameter or Rename replaces one.
 ├── graph/                        NEW (2026-12-01, v1.4). Graph: relationships between elements (GRAPH_PLAN.md). Stage 1 = read-only
-│   │                             viewer of Revit's own relationships; stage 2 = relationship types (server config + editors).
-│   │                             Next: authored edges (two stores) + templates (stage 3), Grasshopper components (3b).
+│   │                             viewer of Revit's own relationships; stage 2 = relationship types (server config + editors);
+│   │                             stage 3 = authored relationships (two stores, editing, templates). Next: Grasshopper components (3b).
+│   ├── EdgeFold.cs               Pure: current plugin-data relationships from add / remove records (time then id order; single-from
+│   │                             types replace; remove without 'to' clears the type), Snapshot (compaction). Tested (GraphTest).
+│   ├── EdgeLog.cs                Plugin-data store: schema PerseusGraphEdgeEvents, one DataStorage per edit (models/GraphEdgeEvent JSON),
+│   │                             append-only (nothing checked out). Append (in the caller's transaction) / All.
+│   ├── ParameterEdgeStore.cs     Parameter store: locked text parameter on the 'from' element ("id|name", JSON list when the 'from' end
+│   │                             holds several); name = ParameterNames record "graph.<key>" else server resolved; Holders = bound categories
+│   │                             only; Ensure = SharedParameterManager on the From filter's categories (top-level Category rule) else all.
+│   ├── GraphIndex.cs             Per open model: authored edges from BOTH stores (Misplaced = not in the type's store), forward / inverse
+│   │                             maps, status ok / stale / broken / cardinality; rebuilt on next use after DocumentChanged / sync / reload
+│   │                             (GraphController). Template lookups: TypeNamed, IsSingle, Ends.
+│   ├── EdgeEditor.cs             The only write path: Connect (From / To filters, no self, cardinality: single-from replaces, single-to
+│   │                             refuses), Disconnect, MoveToConfiguredStore; Apply = parameters first, one transaction ("Perseus: Edit
+│   │                             relationships"), index invalidated, both ends -> IdAutoAssignController.QueueChanged.
 │   ├── EdgeTypesCache.cs         Per-model GET /api/source/<guid>/graph/edge-types/ (django-perseus graph_edge_types.py: server-wide <
 │   │                             project < model, merged; default storage plugin_data). Loaded on DocumentOpened, removed on close; Loaded event.
 │   ├── EdgeTypeCatalog.cs        Every edge type of a model: derived + authored (EdgeTypesCache) + collections as types ("collection:<name>",
@@ -339,6 +354,9 @@ ProjectPerseus/
 │   │                             Collections: MembersOf (template members via collections/CollectionStore, cached per run; DraftMembers /
 │   │                             DraftOverrides = unsaved edits for the window's preview),
 │   │                             AddCollectionDependencies (owner + every member).
+│   │                             Graph relationships: Related(el, name) / RelatedMany fall back to authored edge types by template name
+│   │                             (Name forward, InverseName inverse; graph/GraphIndex); AddEdgeDependencies (other ends; IdAssigner adds them
+│   │                             for templates mentioning EdgeNames).
 │   └── IdAutoAssignController.cs Value rules: DocumentChanged also looks up elements copying from the modified ones (index) and
 │                                 Project Information edits; ProcessPending -> RefreshDependents writes those this user owns now,
 │                                 parks the rest for the pre-sync fill. QueueFromSync parks dependents of other users' changes too.
@@ -386,7 +404,8 @@ ProjectPerseus/
 │   ├── ShowCollectionsCommand.cs NEW (2026-11-24). Ribbon: Button_Collections (Graph panel since 2026-12-01). Opens ui/CollectionsWindow.
 │   ├── ShowGraphCommand.cs       NEW (2026-12-01). Ribbon: Button_Graph ("Relationship Viewer", Graph panel). Opens ui/GraphWindow.
 │   ├── EditEdgeTypesCommand.cs   NEW (2026-12-01). Ribbon: Button_EdgeTypes ("Relationship Types", Graph panel; GraphWindow posts it too).
-│   │                             ElementFacts.ModelSample, then ui/EdgeTypesWindow; after a save reloads EdgeTypesCache + refreshes GraphWindow.
+│   │                             ElementFacts.ModelSample, then ui/EdgeTypesWindow; after a save reloads EdgeTypesCache, offers to move
+│   │                             relationships whose type's storage changed (EdgeEditor.MoveToConfiguredStore), refreshes GraphWindow.
 │   ├── ShowFederatorCommand.cs   NEW (2026-11-08). Ribbon: Button_Federator (Federator panel). Opens ui/FederatorWindow.
 │   ├── ShowFamilyMappingCommand.cs NEW (2026-11-12). Ribbon: Button_FamilyMapping (Federator panel). Opens ui/FamilyMappingWindow.
 │   ├── ShowLinkSyncCommand.cs    NEW (2026-11-13). Ribbon: Button_LinkSync (Federator panel). Opens ui/LinkSyncWindow.
@@ -460,6 +479,9 @@ ProjectPerseus/
 │   │                             Re-collects on selection / document change (debounced, DocumentSettle). Model work via OwnershipUiEvent.
 │   │                             Legend grouped Revit / Your relationship types / Collections (graph/EdgeTypeCatalog); Refresh reloads
 │   │                             EdgeTypesCache + CollectionsCache; "Relationship Types…" posts Button_EdgeTypes.
+│   │                             Editing (stage 3): Connect ▾ (type, then PickObject of the target with the type's To filter; every
+│   │                             selected element passing From is connected), Re-point…, Remove, Move (misplaced edges); row status
+│   │                             (missing / renamed / too many) + store in the tooltip; all via graph/EdgeEditor in OwnershipUiEvent.
 │   ├── CollectionsWindow.cs      NEW (2026-11-24). Modeless code-only WPF "Collections" (REFERENCE_COLLECTIONS_PLAN.md stage 4): collection
 │   │                             picker, owners (placed count, stale / broken badge), Members tab (slots: add from allowed targets / Pick in
 │   │                             model, empty slot, duplicate, move, remove, clear, replace, Fix stale), Instance overrides tab (follows Revit
@@ -834,6 +856,7 @@ ProjectPerseus/
 │   ├── RuleFilterNode.cs         NEW (2026-12-01). Compound filter tree node (group: Mode + Children; rule: Field, Parameter, Op, Value,
 │   │                             Enabled), JSON names = django-perseus (edge types' from / to filters). Evaluated by util/RuleFilter.
 │   ├── GraphEdgeType.cs          NEW (2026-12-01). Edge type (derived / authored / collection) + EdgeTypesDto; JSON = graph_edge_types.py.
+│   ├── GraphEdgeEvent.cs         NEW (2026-12-01). One plugin-data relationship record (add / remove, type, from / to UniqueIds, name, by, at).
 │   ├── MemberFilterRule.cs       NEW (2026-11-30). One allowed-members filter rule (field, op, value, enabled).
 │   ├── MemberFilterSettings.cs   NEW (2026-11-30). A collection's saved rules + HideUsed (collections/MemberFilterStore).
 │   ├── ParameterNamingDto.cs     NEW (2026-11-23). Effective naming convention (prefix, group, names, resolved) for a model.
@@ -1026,7 +1049,7 @@ ProjectPerseus/
 ├── federator/                    [IN PROGRESS 2026-11-08] Link comparison (see §6.1, FEDERATOR_PLAN.md).
 ├── markers/                      [DONE 2026-11-06] MarkerSetStore + MarkerEngine (see §6.1).
 ├── naming/                       [DONE 2026-11-23] Parameter naming conventions (see §6.1).
-├── graph/                        [IN PROGRESS 2026-12-01] Graph relationships: stage 1 viewer + stage 2 relationship types done (see §6.1, GRAPH_PLAN.md).
+├── graph/                        [IN PROGRESS 2026-12-01] Graph relationships: stages 1-3 done (viewer, types, authored relationships + templates); Grasshopper next (see §6.1, GRAPH_PLAN.md).
 ├── collections/                  [IN PROGRESS 2026-11-24] Reference collections: core + templates + window (ui/CollectionsWindow) done; audit next (see §6.1, REFERENCE_COLLECTIONS_PLAN.md).
 ├── mapping/                      [IN PROGRESS 2026-11-12] Family mapping (see §6.1, FAMILY_MAPPING_PLAN.md).
 ├── ownership/                    [DONE 2026-11-05] OwnershipScanner + OwnershipTracker (see §6.1).

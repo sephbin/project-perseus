@@ -26,6 +26,8 @@ namespace ProjectPerseus.util
     ///   length, int, float, round(n), plus Liquid's own (upcase, append, slice...).
     /// A missing object or parameter renders as nothing. Numbers (length, area, integers) are numbers, so comparisons work.
     ///
+    /// Authored relationships (graph/, GRAPH_PLAN.md) by their template names: one end = an object ({{ ServesRoom.Number }},
+    /// {{ ServesRoom.Level.Name }}), several = a list like a collection ({% for s in ServedBy %}{{ s.Mark }}{% endfor %}).
     /// Reference collections (collections/, REFERENCE_COLLECTIONS_PLAN.md part B) are lists named by their collection:
     ///   {% for s in Signs %}{{ s.Message }}{% unless forloop.last %} / {% endunless %}{% endfor %}
     ///   {{ Signs[0].Message }}   {{ Signs | size }}   {{ Signs }} (member names, comma separated)   {{ Type.Signs }}
@@ -280,6 +282,7 @@ namespace ProjectPerseus.util
             private readonly object _element;
             private readonly MemberObject _member;
             private readonly Dictionary<string, MemberList> _collections = new Dictionary<string, MemberList>(StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<string, LazyObject> _singles = new Dictionary<string, LazyObject>(StringComparer.OrdinalIgnoreCase);
 
             public Globals(IObjectSource source, object element, MemberObject member)
             {
@@ -300,6 +303,9 @@ namespace ProjectPerseus.util
                     return true;
                 }
                 _lastMember = null;
+                // A relationship with one end ({{ ServesRoom.Number }}): an object like Room.
+                var single = Canonical(member) == null ? Single(_source, _element, member, 1, _singles) : null;
+                if (single != null) { value = single; return true; }
                 var list = Collection(_source, _element, member, 0, _collections);
                 if (list != null) { value = list; return true; }
                 return BareName(context, span, member, out value);
@@ -339,6 +345,7 @@ namespace ProjectPerseus.util
             protected readonly int _depth;
             private readonly Dictionary<string, LazyObject> _related = new Dictionary<string, LazyObject>();
             private readonly Dictionary<string, MemberList> _collections = new Dictionary<string, MemberList>(StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<string, LazyObject> _singles = new Dictionary<string, LazyObject>(StringComparer.OrdinalIgnoreCase);
             public readonly string Display;
 
             public LazyObject(IObjectSource source, object handle, int depth)
@@ -373,6 +380,8 @@ namespace ProjectPerseus.util
                 }
                 if (kind == null && _depth < MaxDepth && member != null && !IsMemberField(member))
                 {
+                    var single = Single(_source, _handle, member, _depth + 1, _singles);
+                    if (single != null) { value = single; return true; }
                     var list = Collection(_source, _handle, member, _depth, _collections);
                     if (list != null) { value = list; return true; }
                 }
@@ -448,6 +457,20 @@ namespace ProjectPerseus.util
         {
             public override string ToString() =>
                 string.Join(", ", this.OfType<LazyObject>().Select(o => o.Display ?? "").Where(s => s.Length > 0));
+        }
+
+        /// <summary>
+        /// A name that isn't a built-in object but relates to one element (an authored relationship with a single end,
+        /// e.g. ServesRoom): source.Related asked with the name as it is written. Null when nothing.
+        /// </summary>
+        private static LazyObject Single(IObjectSource source, object handle, string name, int depth, Dictionary<string, LazyObject> cache)
+        {
+            if (handle == null || string.IsNullOrEmpty(name)) return null;
+            if (cache.TryGetValue(name, out var obj)) return obj;
+            var h = source.Related(handle, name);
+            obj = h == null ? null : new LazyObject(source, h, depth);
+            cache[name] = obj;
+            return obj;
         }
 
         private static MemberList Collection(IObjectSource source, object handle, string name, int depth,

@@ -19,6 +19,9 @@ namespace ProjectPerseus.graph
             app.SelectionChanged += OnSelectionChanged;
             app.ViewActivated += OnViewActivated;
             app.ControlledApplication.DocumentChanged += OnDocumentChanged;
+            app.ControlledApplication.DocumentSynchronizedWithCentral += OnSynced;
+            app.ControlledApplication.DocumentReloadedLatest += OnReloaded;
+            app.ControlledApplication.DocumentClosing += OnClosing;
         }
 
         internal static void Unsubscribe(UIControlledApplication app)
@@ -26,7 +29,15 @@ namespace ProjectPerseus.graph
             app.SelectionChanged -= OnSelectionChanged;
             app.ViewActivated -= OnViewActivated;
             app.ControlledApplication.DocumentChanged -= OnDocumentChanged;
+            app.ControlledApplication.DocumentSynchronizedWithCentral -= OnSynced;
+            app.ControlledApplication.DocumentReloadedLatest -= OnReloaded;
+            app.ControlledApplication.DocumentClosing -= OnClosing;
         }
+
+        // Other users' relationships arrive with a sync / Reload Latest: rebuild the index on next use.
+        private static void OnSynced(object sender, Autodesk.Revit.DB.Events.DocumentSynchronizedWithCentralEventArgs e) => GraphIndex.Invalidate(e.Document);
+        private static void OnReloaded(object sender, Autodesk.Revit.DB.Events.DocumentReloadedLatestEventArgs e) => GraphIndex.Invalidate(e.Document);
+        private static void OnClosing(object sender, Autodesk.Revit.DB.Events.DocumentClosingEventArgs e) => GraphIndex.Forget(e.Document);
 
         private static void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
@@ -40,10 +51,11 @@ namespace ProjectPerseus.graph
             catch (Exception ex) { Log.Info($"[Graph] view activated: {ex.Message}"); }
         }
 
-        // Only notes that something changed (ids are not read here): the window re-collects once things settle.
+        // Only notes that something changed (ids are not read here): the relationship index is rebuilt on next use and the
+        // window re-collects once things settle.
         private static void OnDocumentChanged(object sender, Autodesk.Revit.DB.Events.DocumentChangedEventArgs e)
         {
-            try { GraphWindow.Instance?.OnDocumentChanged(e.GetDocument()); }
+            try { GraphIndex.Invalidate(e.GetDocument()); GraphWindow.Instance?.OnDocumentChanged(e.GetDocument()); }
             catch (Exception ex) { Log.Info($"[Graph] document changed: {ex.Message}"); }
         }
     }

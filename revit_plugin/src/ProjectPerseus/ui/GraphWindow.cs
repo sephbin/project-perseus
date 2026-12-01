@@ -33,6 +33,9 @@ namespace ProjectPerseus.ui
     /// (the panel then follows that selection, so you can walk the graph). Pin keeps the current elements.
     /// WPF runs on Revit's main thread; button handlers run outside an API context, so model work goes through
     /// queue/OwnershipUiEvent. Revit events arrive via graph/GraphController.
+    /// Your own relationships (stage 3): Connect (pick a relationship type, then its target in Revit: every selected
+    /// element that may hold it is connected), Re-point, Remove, and Move to the type's store when some sit in the other
+    /// one; all through graph/EdgeEditor (filters, cardinality, checkouts; one undo step).
     /// </summary>
     internal class GraphWindow : Window
     {
@@ -57,6 +60,7 @@ namespace ProjectPerseus.ui
         private static double? _left, _top, _width, _height;
 
         private ARDB.Document _doc;
+        private GraphIndex _lastIndex;
         private string _docGuid;
         private EdgeTypeCatalog _catalog = EdgeTypeCatalog.For(null);
         private GraphCollector.Result _result;
@@ -72,6 +76,8 @@ namespace ProjectPerseus.ui
         private readonly CheckBox _pin, _show;
         private readonly ComboBox _hopBox, _scopeBox;
         private readonly TextBlock _showSum, _fromSum, _toSum;
+        private readonly Button _connect, _repoint, _remove, _move;
+        private readonly TextBlock _editStatus;
         private readonly DispatcherTimer _collectTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
 
         /// <summary>One listed edge.</summary>
@@ -179,6 +185,15 @@ namespace ProjectPerseus.ui
             _status = new TextBlock { Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
             DockPanel.SetDock(_status, Dock.Bottom);
             root.Children.Add(_status);
+            var editBar = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+            _move = MakeButton("Move", "Move these relationships into the store their type uses now", (s, e) => MoveMisplaced());
+            _move.Visibility = Visibility.Collapsed;
+            DockPanel.SetDock(_move, Dock.Right);
+            editBar.Children.Add(_move);
+            _editStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            editBar.Children.Add(_editStatus);
+            DockPanel.SetDock(editBar, Dock.Bottom);
+            root.Children.Add(editBar);
 
             var body = new Grid();
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
@@ -218,6 +233,16 @@ namespace ProjectPerseus.ui
             searchRow.Children.Add(_search);
             DockPanel.SetDock(searchRow, Dock.Top);
             right.Children.Add(searchRow);
+            var tools = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            _connect = MakeButton("Connect ▾", "Relate the selected elements to an element you pick: choose the relationship type, then pick its target in Revit", (s, e) => ShowConnectMenu());
+            _repoint = MakeButton("Re-point…", "Point the selected relationship rows at another element you pick", (s, e) => Repoint());
+            _remove = MakeButton("Remove", "Remove the selected relationship rows (your own relationships only)", (s, e) => RemoveSelected());
+            _repoint.Margin = _remove.Margin = new Thickness(6, 0, 0, 0);
+            tools.Children.Add(_connect);
+            tools.Children.Add(_repoint);
+            tools.Children.Add(_remove);
+            DockPanel.SetDock(tools, Dock.Top);
+            right.Children.Add(tools);
 
             _grid = new DataGrid
             {
@@ -233,7 +258,7 @@ namespace ProjectPerseus.ui
             rowStyle.Setters.Add(new Setter(ToolTipProperty, new Binding("Tip")));
             _grid.RowStyle = rowStyle;
             _grid.GroupStyle.Add(GroupHeader());
-            _grid.SelectionChanged += (s, e) => { if (!_filling) OwnershipUiEvent.Run(Draw); };
+            _grid.SelectionChanged += (s, e) => { if (!_filling) { UpdateEditButtons(); OwnershipUiEvent.Run(Draw); } };
             _grid.MouseDoubleClick += (s, e) => { if (Selected().Count > 0) ZoomToSelected(); };
             _grid.ContextMenu = RowMenu();
             right.Children.Add(_grid);
@@ -451,6 +476,7 @@ namespace ProjectPerseus.ui
                 _result = null;
             }
             if (clock.ElapsedMilliseconds > 500) Log.Info($"[Graph] collected {_result?.Edges.Count ?? 0} edge(s) around {seeds.Count} element(s) in {clock.ElapsedMilliseconds} ms");
+            try { _lastIndex = GraphIndex.For(doc); } catch { _lastIndex = null; }
             EvaluateEnds();
             _header.Text = _viewScope ? $"Active view: {uidoc.ActiveView?.Name} — {_result?.Seeds.Count ?? 0} element(s)" : HeaderText(doc, seeds);
             FillAll();
@@ -496,10 +522,12 @@ namespace ProjectPerseus.ui
                             GroupOrder = fromSeed ? 0 : toSeed ? 1 : 2,
                             From = e.FromName,
                             To = e.ToName,
-                            Relationship = type?.Label ?? e.TypeKey,
+                            Relationship = (type?.Label ?? e.TypeKey) + StatusSuffix(e.Status),
                             Chip = ChipBrush(type?.Color),
                             Tip = $"{e.FromCategory} {e.FromId}  →  {type?.Label ?? e.TypeKey}  →  {e.ToCategory} {e.ToId}" +
-                                  (type != null && !type.Drawable ? "\n(listed only: not drawn in the model)" : ""),
+                                  (type != null && !type.Drawable ? "\n(listed only: not drawn in the model)" : "") +
+                                  (e.Store == null ? "" : $"\nStored as {(e.Store == GraphEdgeType.Parameter ? "a parameter on the 'from' element" : "plugin data")}") +
+                                  StatusTip(e.Status),
                         });
                     }
                 }
@@ -572,8 +600,36 @@ namespace ProjectPerseus.ui
             return Has(r.From) || Has(r.To) || Has(r.Relationship) || Has(r.Edge.FromCategory) || Has(r.Edge.ToCategory);
         }
 
+        private static string StatusSuffix(string status) =>
+            status == GraphIndex.Broken ? "  ⚠ missing" : status == GraphIndex.Stale ? "  (renamed)" : status == GraphIndex.TooMany ? "  ⚠ too many" : "";
+
+        private static string StatusTip(string status) =>
+            status == GraphIndex.Broken ? "\nThe element it pointed at is gone: Re-point or Remove it."
+            : status == GraphIndex.Stale ? "\nThe element it points at was renamed since (the relationship still holds)."
+            : status == GraphIndex.TooMany ? "\nMore relationships of this type at one end than its cardinality allows: remove the extra ones." : "";
+
+        private void UpdateEditButtons()
+        {
+            bool any = _catalog.All.Any(t => t.Source == EdgeSource.Authored);
+            _connect.IsEnabled = _doc != null;
+            _connect.ToolTip = any ? "Relate the selected elements to an element you pick: choose the relationship type, then pick its target in Revit"
+                                   : "No relationship types yet: set them up with Relationship Types…";
+            var own = Selected().Where(r => r.Edge.Stored != null).ToList();
+            _remove.IsEnabled = own.Count > 0;
+            _repoint.IsEnabled = own.Count > 0 && own.Select(r => r.Edge.TypeKey).Distinct().Count() == 1;
+            var index = _lastIndex;
+            int misplaced = index?.All.Count(e => e.Misplaced) ?? 0;
+            _move.Visibility = misplaced > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (misplaced > 0 && string.IsNullOrEmpty(_editStatus.Text))
+            {
+                _editStatus.Text = $"{misplaced} relationship(s) are stored where their type no longer keeps them (its storage changed). They still count; Move puts them in the right store.";
+                _editStatus.Foreground = WarnBrush;
+            }
+        }
+
         private void UpdateStatus()
         {
+            UpdateEditButtons();
             if (_result == null) { _status.Text = ""; return; }
             int listed = _rows.Count, total = _result.Edges.Count;
             int drawable = _rows.Count(r => _catalog.Get(r.Edge.TypeKey)?.Drawable == true);
@@ -692,8 +748,197 @@ namespace ProjectPerseus.ui
             Item("Select the 'from' element", () => SelectEnds(true, false));
             Item("Select the 'to' element", () => SelectEnds(false, true));
             Item("Select both", () => SelectEnds(true, true));
-            menu.Opened += (s, e) => { foreach (var m in menu.Items.OfType<MenuItem>()) m.IsEnabled = Selected().Count > 0; };
+            menu.Items.Add(new Separator());
+            var rp = Item("Re-point…", Repoint);
+            var rm = Item("Remove", RemoveSelected);
+            menu.Opened += (s, e) =>
+            {
+                foreach (var m in menu.Items.OfType<MenuItem>()) m.IsEnabled = Selected().Count > 0;
+                rp.IsEnabled = _repoint.IsEnabled;
+                rm.IsEnabled = _remove.IsEnabled;
+            };
             return menu;
+        }
+
+        // ── editing your own relationships (graph/EdgeEditor; API context inside) ──
+
+        private void ShowConnectMenu()
+        {
+            var menu = new ContextMenu { PlacementTarget = _connect, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            var types = _catalog.All.Where(t => t.Source == EdgeSource.Authored).ToList();
+            if (types.Count == 0)
+            {
+                var none = new MenuItem { Header = "No relationship types yet: Relationship Types…" };
+                none.Click += (s, e) => OwnershipUiEvent.Run(a => { try { a.PostCommand(Autodesk.Revit.UI.RevitCommandId.LookupCommandId(EditTypesCommandId)); } catch { } });
+                menu.Items.Add(none);
+            }
+            foreach (var t in types)
+            {
+                var item = new MenuItem
+                {
+                    Header = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Children =
+                        {
+                            new Border { Width = 16, Height = 4, CornerRadius = new CornerRadius(2), Background = ChipBrush(t.Color), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = t.Label },
+                        },
+                    },
+                    ToolTip = TypeSummary(t),
+                };
+                var type = t;
+                item.Click += (s, e) => Connect(type);
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        }
+
+        private void SetEditStatus(string text, bool warn)
+        {
+            _editStatus.Text = text ?? "";
+            _editStatus.Foreground = warn ? WarnBrush : Muted;
+        }
+
+        // The selected elements that may hold the relationship, then a pick of its target (filtered to the type's 'to' end).
+        private void Connect(GraphEdgeType type)
+        {
+            OwnershipUiEvent.Run(app =>
+            {
+                try
+                {
+                    var uidoc = app.ActiveUIDocument;
+                    var doc = uidoc?.Document;
+                    if (doc == null || doc.IsReadOnly) { SetEditStatus("Open an editable model first.", true); return; }
+                    var picked = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).Where(x => x != null).ToList();
+                    if (picked.Count == 0 && _result != null) picked = _result.Seeds.Select(id => doc.GetElement(RevitExtensions.CreateId(id))).Where(x => x != null).ToList();
+                    var froms = picked.Where(x => EdgeEditor.FromProblem(type, x) == null).ToList();
+                    if (froms.Count == 0)
+                    {
+                        SetEditStatus(picked.Count == 0 ? $"Select the elements that '{type.Label}' starts from, then Connect."
+                                                        : EdgeEditor.FromProblem(type, picked[0]), true);
+                        return;
+                    }
+                    var exclude = new HashSet<long>(froms.Select(x => x.Id.GetIdValue()));
+                    ARDB.Reference r;
+                    try
+                    {
+                        r = uidoc.Selection.PickObject(Autodesk.Revit.UI.Selection.ObjectType.Element, new EndFilter(type, exclude),
+                            $"Pick what {(froms.Count == 1 ? "'" + GraphCollector.Describe(froms[0]) + "'" : froms.Count + " elements")} '{type.Label}' (Esc to cancel)");
+                    }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { SetEditStatus("Connect cancelled.", false); return; }
+                    var to = doc.GetElement(r);
+                    var editor = new EdgeEditor(doc, GraphIndex.For(doc));
+                    foreach (var f in froms) editor.Connect(type, f, to);
+                    int n = editor.Apply();
+                    Report(editor, n == 0 ? null : $"{froms.Count - editor.Refused.Count} element(s) now '{type.Label}' '{GraphCollector.Describe(to)}'.");
+                    Collect(app);
+                }
+                catch (Exception ex) { Log.Warn($"[Graph] connect: {ex.Message}"); SetEditStatus("Couldn't connect: " + ex.Message, true); }
+            });
+        }
+
+        private void RemoveSelected()
+        {
+            var stored = Selected().Select(r => r.Edge.Stored as GraphIndex.StoredEdge).Where(s => s != null).ToList();
+            if (stored.Count == 0) return;
+            OwnershipUiEvent.Run(app =>
+            {
+                try
+                {
+                    var doc = app.ActiveUIDocument?.Document;
+                    if (doc == null || doc.IsReadOnly || _doc == null || !doc.Equals(_doc)) return;
+                    var editor = new EdgeEditor(doc, GraphIndex.For(doc));
+                    foreach (var s in stored) editor.Disconnect(s);
+                    int n = editor.Apply();
+                    Report(editor, n == 0 ? null : $"{stored.Count - editor.Refused.Count} relationship(s) removed.");
+                    Collect(app);
+                }
+                catch (Exception ex) { Log.Warn($"[Graph] remove: {ex.Message}"); SetEditStatus("Couldn't remove: " + ex.Message, true); }
+            });
+        }
+
+        private void Repoint()
+        {
+            var stored = Selected().Select(r => r.Edge.Stored as GraphIndex.StoredEdge).Where(s => s != null).ToList();
+            if (stored.Count == 0 || stored.Select(s => s.Type.Key).Distinct().Count() != 1) return;
+            var type = stored[0].Type;
+            OwnershipUiEvent.Run(app =>
+            {
+                try
+                {
+                    var uidoc = app.ActiveUIDocument;
+                    var doc = uidoc?.Document;
+                    if (doc == null || doc.IsReadOnly || _doc == null || !doc.Equals(_doc)) return;
+                    var exclude = new HashSet<long>(stored.Select(s => s.FromId));
+                    ARDB.Reference r;
+                    try
+                    {
+                        r = uidoc.Selection.PickObject(Autodesk.Revit.UI.Selection.ObjectType.Element, new EndFilter(type, exclude),
+                            $"Pick the new element for {stored.Count} '{type.Label}' relationship(s) (Esc to cancel)");
+                    }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { SetEditStatus("Re-point cancelled.", false); return; }
+                    var to = doc.GetElement(r);
+                    var editor = new EdgeEditor(doc, GraphIndex.For(doc));
+                    foreach (var s in stored)
+                    {
+                        var from = doc.GetElement(RevitExtensions.CreateId(s.FromId));
+                        if (from == null) continue;
+                        // Single-target types replace by themselves; others drop the old target first.
+                        if (!EdgeFold.SingleFrom(type.Cardinality) || s.Misplaced) editor.Disconnect(s);
+                        editor.Connect(type, from, to);
+                    }
+                    int n = editor.Apply();
+                    Report(editor, n == 0 ? null : $"{stored.Count} relationship(s) now point at '{GraphCollector.Describe(to)}'.");
+                    Collect(app);
+                }
+                catch (Exception ex) { Log.Warn($"[Graph] re-point: {ex.Message}"); SetEditStatus("Couldn't re-point: " + ex.Message, true); }
+            });
+        }
+
+        private void MoveMisplaced()
+        {
+            OwnershipUiEvent.Run(app =>
+            {
+                try
+                {
+                    var doc = app.ActiveUIDocument?.Document;
+                    if (doc == null || doc.IsReadOnly) return;
+                    var index = GraphIndex.For(doc);
+                    var editor = new EdgeEditor(doc, index);
+                    int queued = 0;
+                    foreach (var t in index.All.Where(e => e.Misplaced).Select(e => e.Type).GroupBy(t => t.Key).Select(g => g.First()).ToList())
+                        queued += editor.MoveToConfiguredStore(t);
+                    int n = editor.Apply("Perseus: Move relationships to their store");
+                    Report(editor, n == 0 ? null : $"{queued} relationship(s) moved to the store their type uses.");
+                    Collect(app);
+                }
+                catch (Exception ex) { Log.Warn($"[Graph] move: {ex.Message}"); SetEditStatus("Couldn't move: " + ex.Message, true); }
+            });
+        }
+
+        private void Report(EdgeEditor editor, string done)
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(done)) parts.Add(done);
+            parts.AddRange(editor.Notes.Take(3));
+            if (editor.Refused.Count > 0)
+                parts.Add((editor.Refused.Count == 1 ? "Not done: " : $"{editor.Refused.Count} not done, e.g.: ") + editor.Refused[0]);
+            SetEditStatus(parts.Count == 0 ? "Nothing changed." : string.Join("  ", parts), editor.Refused.Count > 0);
+        }
+
+        /// <summary>Pick filter for a relationship's 'to' end: elements passing the type's To filter, not the from elements.</summary>
+        private sealed class EndFilter : Autodesk.Revit.UI.Selection.ISelectionFilter
+        {
+            private readonly GraphEdgeType _type;
+            private readonly HashSet<long> _exclude;
+            public EndFilter(GraphEdgeType type, HashSet<long> exclude) { _type = type; _exclude = exclude; }
+            public bool AllowElement(ARDB.Element e)
+            {
+                try { return e != null && !_exclude.Contains(e.Id.GetIdValue()) && EdgeEditor.ToProblem(_type, e) == null; }
+                catch { return false; }
+            }
+            public bool AllowReference(ARDB.Reference reference, ARDB.XYZ position) => false;
         }
 
         private void TogglePin()

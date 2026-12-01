@@ -18,7 +18,14 @@ namespace ProjectPerseus.models
         /// point on a hosting wall), host feet; null = use the to element's anchor.</summary>
         public double[] ToPoint { get; set; }
 
-        /// <summary>Unique per edge: "type|from|to".</summary>
-        public string Key => $"{TypeKey}|{FromId}|{ToId}";
+        /// <summary>Authored edges: graph/GraphIndex status ("" ok, stale, broken = to element gone, cardinality).</summary>
+        public string Status { get; set; } = "";
+        /// <summary>Authored edges: plugin_data | parameter (where it is stored).</summary>
+        public string Store { get; set; }
+        /// <summary>Authored edges: the stored edge (graph/GraphIndex.StoredEdge) for Remove / Re-point.</summary>
+        [Newtonsoft.Json.JsonIgnore] public object Stored { get; set; }
+
+        /// <summary>Unique per edge: "type|from|to" (a gone to element: its stored name).</summary>
+        public string Key => $"{TypeKey}|{FromId}|{(ToId != 0 ? ToId.ToString() : "?" + ToName)}";
     }
 }

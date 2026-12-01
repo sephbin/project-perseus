@@ -54,6 +54,7 @@ namespace ProjectPerseus.graph
         {
             var result = new Result();
             if (doc == null || seeds == null) return result;
+            var index = GraphIndex.For(doc);
             var rel = new DerivedRelations(doc);
             var seen = new HashSet<string>();
             var frontier = new List<Element>();
@@ -79,6 +80,7 @@ namespace ProjectPerseus.graph
                         result.Truncated |= cut;
                     }
                     CollectionEdges(result, seen, doc, el, catalog, true, next);
+                    AuthoredEdges(result, seen, doc, el, index, true, next);
                     if (result.Edges.Count >= MaxEdges) { result.Truncated = true; return result; }
                 }
                 frontier = next;
@@ -94,6 +96,7 @@ namespace ProjectPerseus.graph
         {
             var result = new Result();
             if (doc == null || view == null) return result;
+            var index = GraphIndex.For(doc);
             var rel = new DerivedRelations(doc);
             var seen = new HashSet<string>();
             IEnumerable<Element> inView;
@@ -112,6 +115,7 @@ namespace ProjectPerseus.graph
                 result.Seeds.Add(el.Id.GetIdValue());
                 foreach (var (key, to) in rel.Outgoing(el)) AddEdge(result, seen, key, el, to);
                 CollectionEdges(result, seen, doc, el, catalog, false, null);
+                AuthoredEdges(result, seen, doc, el, index, false, null);
                 if (result.Edges.Count >= MaxEdges) { result.Truncated = true; break; }
             }
             return result;
@@ -155,6 +159,38 @@ namespace ProjectPerseus.graph
                     }
                 }
                 catch (Exception ex) { logging.Log.Info($"[Graph] collection {c.Name} edges of {el.Id.GetIdValue()}: {ex.Message}"); }
+            }
+        }
+
+        /// <summary>
+        /// Authored relationships (graph/GraphIndex, both stores) of the element: what it points at and, with
+        /// <paramref name="incoming"/>, what points at it. An edge whose to element is gone is listed (status broken) but
+        /// has no node, so it isn't drawn.
+        /// </summary>
+        private static void AuthoredEdges(Result r, HashSet<string> seen, Document doc, Element el, GraphIndex index, bool incoming, List<Element> next)
+        {
+            if (index == null || index.All.Count == 0) return;
+            long id = el.Id.GetIdValue();
+            var edges = index.Out(id).AsEnumerable();
+            if (incoming) edges = edges.Concat(index.In(id));
+            foreach (var s in edges.ToList())
+            {
+                if (r.Edges.Count >= MaxEdges) { r.Truncated = true; return; }
+                var from = s.FromId == id ? el : doc.GetElement(RevitExtensions.CreateId(s.FromId));
+                var to = s.ToId == 0 ? null : s.ToId == id ? el : doc.GetElement(RevitExtensions.CreateId(s.ToId));
+                if (from == null) continue;
+                var e = new GraphEdge { TypeKey = s.Type.Key, FromId = s.FromId, ToId = s.ToId, Status = s.Status, Store = s.Store, Stored = s };
+                if (!seen.Add(e.Key + "|" + s.Store)) continue;
+                var a = NodeOf(r, from);
+                e.FromName = a.Name; e.FromCategory = a.Category;
+                if (to != null)
+                {
+                    var b = NodeOf(r, to);
+                    e.ToName = b.Name; e.ToCategory = b.Category;
+                    if (next != null) next.Add(to == el ? from : to);
+                }
+                else { e.ToName = "⚠ missing: " + (s.ToName ?? "?"); e.ToCategory = ""; }
+                r.Edges.Add(e);
             }
         }
 

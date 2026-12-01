@@ -90,7 +90,8 @@ namespace ProjectPerseus.ids
 
             public object Related(object from, string kind) => _r.RelatedOf(from as Element, kind);
 
-            public IList<JinjaTemplate.Member> RelatedMany(object from, string name) => _r.MembersOf(from as Element, name);
+            public IList<JinjaTemplate.Member> RelatedMany(object from, string name) =>
+                _r.MembersOf(from as Element, name) ?? _r.EdgeEndsOf(from as Element, name);
 
             public IDictionary<string, object> Parameters(object obj)
             {
@@ -99,6 +100,94 @@ namespace ProjectPerseus.ids
                 if (!_cache.TryGetValue(id, out var values))
                     _cache[id] = values = _r.ParametersOf(e, e.Id == _root.Id ? _pending : null);
                 return values;
+            }
+        }
+
+        // ── authored relationships (graph/, GRAPH_PLAN.md stage 3) ──
+        // An edge type's Name reads from its 'from' element ({{ ServesRoom.Number }} on a sign), its InverseName from the
+        // 'to' element ({% for s in ServedBy %} on a room). A single end (forward of many-to-one / one-to-one, inverse of
+        // one-to-many / one-to-one) is an object, also in Perseus tokens ({ServesRoom.Number}); otherwise a list.
+
+        private bool _edgesLoaded;
+        private graph.EdgeTypeCatalog _edgeCatalog;
+        private graph.GraphIndex _edgeIndex;
+
+        private graph.EdgeTypeCatalog EdgeCatalog
+        {
+            get
+            {
+                if (_edgesLoaded) return _edgeCatalog;
+                _edgesLoaded = true;
+                string guid = null;
+                try { guid = ProjectPerseus.revit.ModelGuidStorage.TryGet(_doc); } catch { /* no model id */ }
+                var cat = guid == null ? null : graph.EdgeTypeCatalog.For(guid);
+                _edgeCatalog = cat != null && cat.All.Any(t => t.Source == EdgeSource.Authored) ? cat : null;
+                return _edgeCatalog;
+            }
+        }
+
+        /// <summary>Template names of this model's relationship types (forward and inverse); empty when none.</summary>
+        internal IEnumerable<string> EdgeNames =>
+            EdgeCatalog?.All.Where(t => t.Source == EdgeSource.Authored).SelectMany(t => new[] { t.Name, t.InverseName })
+                       .Where(n => !string.IsNullOrWhiteSpace(n)) ?? Enumerable.Empty<string>();
+
+        // The type a name means, without building the index for names that aren't relationship names (most lookups).
+        private GraphEdgeType EdgeTypeNamed(string name, out bool inverse)
+        {
+            inverse = false;
+            var cat = EdgeCatalog;
+            if (cat == null || string.IsNullOrEmpty(name)) return null;
+            foreach (var t in cat.All)
+            {
+                if (t.Source != EdgeSource.Authored) continue;
+                if (string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)) return t;
+                if (!string.IsNullOrEmpty(t.InverseName) && string.Equals(t.InverseName, name, StringComparison.OrdinalIgnoreCase)) { inverse = true; return t; }
+            }
+            return null;
+        }
+
+        private graph.GraphIndex EdgeIndex => _edgeIndex ?? (_edgeIndex = graph.GraphIndex.For(_doc));
+
+        private List<long> EdgeEndIds(Element el, string name, out GraphEdgeType type, out bool inverse)
+        {
+            type = EdgeTypeNamed(name, out inverse);
+            if (type == null || el == null) return null;
+            return EdgeIndex?.Ends(ProjectPerseus.revit.RevitExtensions.GetIdValue(el.Id), type, inverse) ?? new List<long>();
+        }
+
+        /// <summary>The element at the single end of a relationship name, or null (no such name, a list end, or no edge).</summary>
+        private Element EdgeEnd(Element el, string name)
+        {
+            var ids = EdgeEndIds(el, name, out var type, out bool inverse);
+            if (ids == null || ids.Count == 0 || !graph.GraphIndex.IsSingle(type, inverse)) return null;
+            return _doc.GetElement(ProjectPerseus.revit.RevitExtensions.CreateId(ids[0]));
+        }
+
+        /// <summary>The elements at the other end of a relationship name as template members (loopable), or null when the
+        /// name isn't a relationship name.</summary>
+        internal IList<JinjaTemplate.Member> EdgeEndsOf(Element el, string name)
+        {
+            var ids = EdgeEndIds(el, name, out _, out _);
+            if (ids == null) return null;
+            var list = new List<JinjaTemplate.Member>();
+            int slot = 1;
+            foreach (var id in ids)
+            {
+                var e = _doc.GetElement(ProjectPerseus.revit.RevitExtensions.CreateId(id));
+                if (e != null) list.Add(new JinjaTemplate.Member { Handle = e, Slot = slot++, Id = id });
+            }
+            return list;
+        }
+
+        /// <summary>A template naming relationships: el depends on the elements at their other end (renaming the room
+        /// re-renders the sign). Edits to the relationships themselves queue both ends (graph/EdgeEditor).</summary>
+        internal void AddEdgeDependencies(Element el, IEnumerable<string> names, ISet<long> into)
+        {
+            foreach (var name in names)
+            {
+                var ids = EdgeEndIds(el, name, out _, out _);
+                if (ids == null) continue;
+                foreach (var id in ids) if (id != ProjectPerseus.revit.RevitExtensions.GetIdValue(el.Id)) into.Add(id);
             }
         }
 
@@ -441,7 +530,7 @@ namespace ProjectPerseus.ids
             {
                 case "Element": return el;
                 case "Project": return _doc.ProjectInformation;
-                default: return _relations.Related(el, kind);
+                default: return _relations.Related(el, kind) ?? EdgeEnd(el, kind);
             }
         }
 

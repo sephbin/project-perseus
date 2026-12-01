@@ -313,6 +313,12 @@
     <Compile Include="graph\EdgeTypeCatalog.cs" />
     <Compile Include="ui\EdgeTypesWindow.cs" />
     <Compile Include="commands\EditEdgeTypesCommand.cs" />
+    <Compile Include="models\GraphEdgeEvent.cs" />
+    <Compile Include="graph\EdgeFold.cs" />
+    <Compile Include="graph\EdgeLog.cs" />
+    <Compile Include="graph\ParameterEdgeStore.cs" />
+    <Compile Include="graph\GraphIndex.cs" />
+    <Compile Include="graph\EdgeEditor.cs" />
     <Compile Include="models\GraphEdge.cs" />
     <Compile Include="models\GraphEdgeType.cs" />
     <Compile Include="ui\GraphWindow.cs" />
