@@ -578,7 +578,7 @@ ProjectPerseus/
 │   └── StatusBadgeController.cs  (Renamed from OwnershipBadgeController.cs, 2026-11-06.) Places the status-bar badges in
 │                                 Revit's status bar (finds msctls_statusbar32 or the bottom strip; left of its right-hand
 │                                 controls): [eye][⚠ violations][ownership]. Eye (2026-11-30): toggles MarkerSetStore.ShowMarkers,
-│                                 shown while any marker set is switched on (purple open / grey closed). Ownership: PerseusCyan count of elements the user
+│                                 shown while any marker set is switched on (purple open / grey closed). Ownership: PerseusCyan count of elements + worksets the user
 │                                 owns (OwnershipTracker), click opens OwnershipForm. Violations: count coloured by worst
 │                                 severity (ViolationHighlightController.Update), hidden at 0 or when the counts are for
 │                                 another document (SetActiveDocument/DocKey), click opens ViolationListForm.Open.

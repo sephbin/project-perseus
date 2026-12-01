@@ -94,10 +94,12 @@ namespace ProjectPerseus.ui
 
         internal static void ShowOwnership(int elements, int worksets, string docTitle)
         {
-            _ownershipText = elements.ToString("N0");
-            _ownershipTip = $"You own {elements:N0} element(s)" +
-                            (worksets > 0 ? $" and {worksets} workset(s)" : "") +
-                            $" in {docTitle}.\nOther users can't edit them until you sync or relinquish.\nClick to see who owns what.";
+            // The number is everything the user holds: individually borrowed elements plus whole worksets (each
+            // owned workset counts as one; elements held only through it aren't counted again).
+            int total = elements + worksets;
+            _ownershipText = total.ToString("N0");
+            _ownershipTip = $"You own {total:N0} item(s) in {docTitle}: {elements:N0} element(s)" +
+                            $" and {worksets:N0} workset(s).\nOther users can't edit them until you sync or relinquish.\nClick to see who owns what.";
             _ownershipWanted = true;
             Place();
         }
