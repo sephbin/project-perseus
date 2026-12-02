@@ -102,7 +102,8 @@ namespace ProjectPerseus.graph
                 int edges = 0;
                 foreach (var set in sets)
                 {
-                    var result = GraphCollector.CollectView(doc, view, set.ShowFilter, catalog);
+                    var hiddenTypes = new HashSet<string>(set.HiddenTypes ?? new List<string>());
+                    var result = GraphCollector.CollectView(doc, view, set.ShowFilter, catalog, k => !hiddenTypes.Contains(k));
                     var shown = Shown(doc, result, set);
                     edges += shown.Count;
                     foreach (var l in GraphScene.Links(result, shown, catalog.Get, null))

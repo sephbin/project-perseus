@@ -44,13 +44,15 @@ namespace ProjectPerseus.graph
         }
 
         /// <summary>The element's derived relations: (edge type key, other element). Never the element itself.</summary>
-        internal List<(string key, Element to)> Outgoing(Element el)
+        /// <param name="wanted">Edge type keys to work out (null = all): hidden types cost nothing (room lookups are slow).</param>
+        internal List<(string key, Element to)> Outgoing(Element el, Func<string, bool> wanted = null)
         {
             var list = new List<(string, Element)>();
             if (el == null || el is ElementType) return list;
             bool spatial = el is SpatialElement;
             foreach (var t in DerivedEdgeTypes.All)
             {
+                if (wanted != null && !wanted(t.Key)) continue;
                 // A room's location point lies in itself; rooms / spaces / areas aren't "in" one another here.
                 if (spatial && (t.Key == DerivedEdgeTypes.Room || t.Key == DerivedEdgeTypes.Space)) continue;
                 Element other;
@@ -68,25 +70,36 @@ namespace ProjectPerseus.graph
         /// other types: their instances; groups: their members. Levels are not searched (every element on them).
         /// At most <paramref name="cap"/> results; <paramref name="truncated"/> says some were left out.
         /// </summary>
-        internal List<(string key, Element from)> Incoming(Element target, int cap, out bool truncated)
+        internal List<(string key, Element from)> Incoming(Element target, int cap, out bool truncated, Func<string, bool> wanted = null)
         {
             truncated = false;
             var list = new List<(string, Element)>();
             if (target == null) return list;
+            bool W(string k) => wanted == null || wanted(k);
             try
             {
-                if (target is Room || target is Space)
-                    AroundSpatial((SpatialElement)target, list, cap, ref truncated);
+                if (target is Room)
+                {
+                    if (W(DerivedEdgeTypes.Room) || W(DerivedEdgeTypes.ToRoom) || W(DerivedEdgeTypes.FromRoom))
+                        AroundSpatial((SpatialElement)target, list, cap, ref truncated, wanted);
+                }
+                else if (target is Space)
+                {
+                    if (W(DerivedEdgeTypes.Space)) AroundSpatial((SpatialElement)target, list, cap, ref truncated, wanted);
+                }
                 else if (target is Group group)
                 {
+                    if (!W(DerivedEdgeTypes.Group)) return list;
                     foreach (var id in group.GetMemberIds())
                     {
                         if (!Add(list, DerivedEdgeTypes.Group, Get(id), cap)) { truncated = true; break; }
                     }
                 }
                 else if (target is ElementType type)
-                    InstancesOf(type, list, cap, ref truncated);
-                else
+                {
+                    if (W(DerivedEdgeTypes.Type)) InstancesOf(type, list, cap, ref truncated);
+                }
+                else if (W(DerivedEdgeTypes.Host))
                     HostedBy(target, list, cap, ref truncated);
             }
             catch (Exception ex) { logging.Log.Info($"[Graph] incoming of {target.Id.GetIdValue()}: {ex.Message}"); }
@@ -103,7 +116,7 @@ namespace ProjectPerseus.graph
 
         // Rooms / spaces: model elements whose box meets the room's box, kept when their room / space (or a door's
         // To / From room) is this one.
-        private void AroundSpatial(SpatialElement target, List<(string, Element)> list, int cap, ref bool truncated)
+        private void AroundSpatial(SpatialElement target, List<(string, Element)> list, int cap, ref bool truncated, Func<string, bool> wanted = null)
         {
             var box = target.get_BoundingBox(null);
             if (box == null) return;
@@ -115,7 +128,7 @@ namespace ProjectPerseus.graph
                 if (el.Id == target.Id || el is SpatialElement || el.ViewSpecific) continue;
                 var cat = el.Category;
                 if (cat == null || cat.CategoryType != CategoryType.Model) continue;
-                foreach (var (key, to) in Outgoing(el))
+                foreach (var (key, to) in Outgoing(el, wanted))
                 {
                     if (to.Id != target.Id) continue;
                     bool fits = isSpace ? key == DerivedEdgeTypes.Space

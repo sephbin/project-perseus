@@ -24,7 +24,7 @@ namespace ProjectPerseus.graph
         /// <summary>Most incoming edges per element (a room with 600 chairs lists the first 300).</summary>
         internal const int MaxIncomingPerNode = 300;
         /// <summary>Most elements of the active view whose edges are collected.</summary>
-        internal const int MaxViewSeeds = 3000;
+        internal const int MaxViewSeeds = 20000;
         internal const int MaxCandidates = 20000;
 
         internal sealed class Node
@@ -50,7 +50,10 @@ namespace ProjectPerseus.graph
         }
 
         /// <summary>Selection scope: edges around <paramref name="seeds"/> that pass <paramref name="show"/>.</summary>
-        internal static Result Collect(Document doc, ICollection<ElementId> seeds, int hops, RuleFilterNode show, EdgeTypeCatalog catalog = null)
+        /// <param name="wanted">Edge type keys to collect (null = all): the panel's / set's hidden types are never worked out,
+        /// so they neither cost time nor use up the caps.</param>
+        internal static Result Collect(Document doc, ICollection<ElementId> seeds, int hops, RuleFilterNode show, EdgeTypeCatalog catalog = null,
+                                       Func<string, bool> wanted = null)
         {
             var result = new Result();
             if (doc == null || seeds == null) return result;
@@ -72,15 +75,15 @@ namespace ProjectPerseus.graph
                 foreach (var el in frontier)
                 {
                     if (!expanded.Add(el.Id.GetIdValue())) continue;
-                    foreach (var (key, to) in rel.Outgoing(el))
+                    AuthoredEdges(result, seen, doc, el, index, true, next, wanted);   // first: never lost to a cap
+                    foreach (var (key, to) in rel.Outgoing(el, wanted))
                         if (AddEdge(result, seen, key, el, to) && !DerivedEdgeTypes.IsHub(key)) next.Add(to);
-                    foreach (var (key, from) in rel.Incoming(el, MaxIncomingPerNode, out bool cut))
+                    foreach (var (key, from) in rel.Incoming(el, MaxIncomingPerNode, out bool cut, wanted))
                     {
                         if (AddEdge(result, seen, key, from, el) && !DerivedEdgeTypes.IsHub(key)) next.Add(from);
                         result.Truncated |= cut;
                     }
-                    CollectionEdges(result, seen, doc, el, catalog, true, next);
-                    AuthoredEdges(result, seen, doc, el, index, true, next);
+                    CollectionEdges(result, seen, doc, el, catalog, true, next, wanted);
                     if (result.Edges.Count >= MaxEdges) { result.Truncated = true; return result; }
                 }
                 frontier = next;
@@ -92,7 +95,8 @@ namespace ProjectPerseus.graph
         /// Active view scope: the outgoing edges of the model elements in <paramref name="view"/> (rooms and spaces
         /// included) that pass <paramref name="show"/>, at most MaxViewSeeds of them.
         /// </summary>
-        internal static Result CollectView(Document doc, View view, RuleFilterNode show, EdgeTypeCatalog catalog = null)
+        internal static Result CollectView(Document doc, View view, RuleFilterNode show, EdgeTypeCatalog catalog = null,
+                                           Func<string, bool> wanted = null)
         {
             var result = new Result();
             if (doc == null || view == null) return result;
@@ -106,17 +110,25 @@ namespace ProjectPerseus.graph
                 logging.Log.Info($"[Graph] elements of view '{view.Name}': {ex.Message}");
                 return result;
             }
+            // 1. The elements of the view passing Show edges of.
+            var seeds = new List<Element>();
             foreach (var el in inView)
             {
                 var cat = el.Category;
                 if (cat == null || cat.CategoryType != CategoryType.Model || el.ViewSpecific) continue;
                 if (!Passes(result, el, show)) continue;
-                if (result.Seeds.Count >= MaxViewSeeds) { result.Truncated = true; break; }
+                if (seeds.Count >= MaxViewSeeds) { result.Truncated = true; break; }
                 result.Seeds.Add(el.Id.GetIdValue());
-                foreach (var (key, to) in rel.Outgoing(el)) AddEdge(result, seen, key, el, to);
-                CollectionEdges(result, seen, doc, el, catalog, false, null);
-                AuthoredEdges(result, seen, doc, el, index, false, null);
+                seeds.Add(el);
+            }
+            // 2. Your own relationships of every seed first (index lookups: cheap, and never lost to the cap).
+            foreach (var el in seeds) AuthoredEdges(result, seen, doc, el, index, false, null, wanted);
+            // 3. Collections and Revit's own relationships (only the types shown), until the cap.
+            foreach (var el in seeds)
+            {
                 if (result.Edges.Count >= MaxEdges) { result.Truncated = true; break; }
+                CollectionEdges(result, seen, doc, el, catalog, false, null, wanted);
+                foreach (var (key, to) in rel.Outgoing(el, wanted)) AddEdge(result, seen, key, el, to);
             }
             return result;
         }
@@ -126,12 +138,14 @@ namespace ProjectPerseus.graph
         /// when it is an owner (or its type is, for collections on types), and with <paramref name="incoming"/> the
         /// owners holding it when it is an allowed member. Read from the locked collection parameters (collections/).
         /// </summary>
-        private static void CollectionEdges(Result r, HashSet<string> seen, Document doc, Element el, EdgeTypeCatalog catalog, bool incoming, List<Element> next)
+        private static void CollectionEdges(Result r, HashSet<string> seen, Document doc, Element el, EdgeTypeCatalog catalog, bool incoming, List<Element> next,
+                                            Func<string, bool> wanted = null)
         {
             if (catalog == null || catalog.Collections.Count == 0) return;
             foreach (var c in catalog.Collections)
             {
                 string key = EdgeTypeCatalog.CollectionPrefix + c.Name;
+                if (wanted != null && !wanted(key)) continue;
                 try
                 {
                     string membersName = collections.CollectionStore.MembersName(doc, c);
@@ -167,12 +181,14 @@ namespace ProjectPerseus.graph
         /// <paramref name="incoming"/>, what points at it. An edge whose to element is gone is listed (status broken) but
         /// has no node, so it isn't drawn.
         /// </summary>
-        private static void AuthoredEdges(Result r, HashSet<string> seen, Document doc, Element el, GraphIndex index, bool incoming, List<Element> next)
+        private static void AuthoredEdges(Result r, HashSet<string> seen, Document doc, Element el, GraphIndex index, bool incoming, List<Element> next,
+                                          Func<string, bool> wanted = null)
         {
             if (index == null || index.All.Count == 0) return;
             long id = el.Id.GetIdValue();
             var edges = index.Out(id).AsEnumerable();
             if (incoming) edges = edges.Concat(index.In(id));
+            if (wanted != null) edges = edges.Where(s => wanted(s.Type.Key));
             foreach (var s in edges.ToList())
             {
                 if (r.Edges.Count >= MaxEdges) { r.Truncated = true; return; }

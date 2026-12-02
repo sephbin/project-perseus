@@ -512,8 +512,10 @@ namespace ProjectPerseus.ui
             var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                _result = _viewScope ? GraphCollector.CollectView(doc, uidoc.ActiveView, ShowFilter, _catalog)
-                                     : GraphCollector.Collect(doc, seeds, _hops, ShowFilter, _catalog);
+                // Hidden relationship types aren't worked out at all (they'd only use up the caps).
+                Func<string, bool> wanted = k => !Hidden.Contains(k);
+                _result = _viewScope ? GraphCollector.CollectView(doc, uidoc.ActiveView, ShowFilter, _catalog, wanted)
+                                     : GraphCollector.Collect(doc, seeds, _hops, ShowFilter, _catalog, wanted);
             }
             catch (Exception ex)
             {
@@ -617,8 +619,10 @@ namespace ProjectPerseus.ui
                 box.Click += (s, e) =>
                 {
                     var key = (string)((CheckBox)s).Tag;
-                    if (((CheckBox)s).IsChecked == true) Hidden.Remove(key); else Hidden.Add(key);
+                    bool shown = ((CheckBox)s).IsChecked == true;
+                    if (shown) Hidden.Remove(key); else Hidden.Add(key);
                     MarkSetModified();
+                    if (shown) Schedule(150);   // hidden types aren't collected: read the relationships again
                     FillRows();
                     OwnershipUiEvent.Run(Draw);
                 };
@@ -644,6 +648,7 @@ namespace ProjectPerseus.ui
             MarkSetModified();
             Hidden.Clear();
             if (!on) foreach (var t in _catalog.All) Hidden.Add(t.Key);
+            if (on) Schedule(150);
             FillAll();
             OwnershipUiEvent.Run(Draw);
         }
