@@ -25,7 +25,16 @@ namespace ProjectPerseus.ui
         private static readonly Color OwnershipFill  = Color.FromRgb(0x00, 0xA0, 0xE0); // PerseusCyan
         private static readonly Color OwnershipHover = Color.FromRgb(0x00, 0x86, 0xBD);
 
-        private static StatusBadge _ownership, _violations, _markers;
+        private static StatusBadge _ownership, _violations, _markers, _graph;
+
+        // Relationship arrows on / off (config/OverlayVisibility.RelationshipsVisible): cyan when shown, grey when hidden.
+        private static readonly Color GraphOnFill   = Color.FromRgb(0x00, 0xA3, 0xC4);
+        private static readonly Color GraphOnHover  = Color.FromRgb(0x00, 0x86, 0xA3);
+        // Two nodes joined by an arrow; crossed out when hidden.
+        private static readonly Geometry RelOn = FrozenGeometry(
+            "M 3.5,8.5 A 2,2 0 1 1 3.49,8.5 Z M 13,3.5 A 2,2 0 1 1 12.99,3.5 Z M 5.2,7.4 L 10.6,4.4 M 8.6,3.6 L 10.6,4.4 L 10,6.5");
+        private static readonly Geometry RelOff = FrozenGeometry(
+            "M 3.5,8.5 A 2,2 0 1 1 3.49,8.5 Z M 13,3.5 A 2,2 0 1 1 12.99,3.5 Z M 5.2,7.4 L 10.6,4.4 M 2,1 L 15,11");
 
         // Perseus overlays on / off (config/OverlayVisibility: markers, arrows, highlights): open eye in purple, closed eye in grey.
         private static readonly Color MarkersOnFill   = Color.FromRgb(0x7B, 0x4F, 0xD6);
@@ -76,6 +85,8 @@ namespace ProjectPerseus.ui
                 _violations.Clicked += () => SafeInvoke(OnViolationsClick, "violations");
                 _markers = new StatusBadge(revitHwnd, MarkersOnFill, MarkersOnHover);
                 _markers.Clicked += () => SafeInvoke(ToggleMarkers, "markers");
+                _graph = new StatusBadge(revitHwnd, GraphOnFill, GraphOnHover);
+                _graph.Clicked += () => SafeInvoke(ToggleRelationships, "relationships");
                 markers.MarkerSetStore.Changed += Place;
 
                 _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
@@ -146,10 +157,18 @@ namespace ProjectPerseus.ui
             {
                 _timer?.Stop();
                 markers.MarkerSetStore.Changed -= Place;
-                _ownership?.Close(); _violations?.Close(); _markers?.Close();
+                _ownership?.Close(); _violations?.Close(); _markers?.Close(); _graph?.Close();
             }
             catch { /* shutting down */ }
-            _ownership = _violations = _markers = null;
+            _ownership = _violations = _markers = _graph = null;
+        }
+
+        // The relationships eye: Relationship Viewer arrows and relationship sets only.
+        private static void ToggleRelationships()
+        {
+            config.OverlayVisibility.RelationshipsVisible = !config.OverlayVisibility.RelationshipsVisible;
+            queue.OwnershipUiEvent.Run(a => { try { a.ActiveUIDocument?.RefreshActiveView(); } catch { /* no view */ } });
+            Place();
         }
 
         // The eye: every Perseus overlay (config/OverlayVisibility). DirectContext3D drawings need a view refresh.
@@ -190,11 +209,13 @@ namespace ProjectPerseus.ui
                 bool showOwnership = revitShown && docShown && _ownershipWanted;
                 bool showViolations = revitShown && docShown && _violationCount > 0 && _violationDocKey == _activeDocKey;
                 bool showMarkers = revitShown && docShown && _markers != null && config.OverlayVisibility.AnyToShow;
+                bool showGraph = revitShown && docShown && _graph != null && config.OverlayVisibility.RelationshipsToShow;
 
                 if (!showOwnership && _ownership.IsVisible) _ownership.Hide();
                 if (!showViolations && _violations.IsVisible) _violations.Hide();
                 if (!showMarkers && _markers != null && _markers.IsVisible) _markers.Hide();
-                if (!showOwnership && !showViolations && !showMarkers) return;
+                if (!showGraph && _graph != null && _graph.IsVisible) _graph.Hide();
+                if (!showOwnership && !showViolations && !showMarkers && !showGraph) return;
 
                 if (_statusBar == IntPtr.Zero || !IsWindow(_statusBar) || !IsWindowVisible(_statusBar))
                     _statusBar = FindStatusBar(_revit);
@@ -236,7 +257,17 @@ namespace ProjectPerseus.ui
                     _markers.SetIcon(on ? EyeOpen : EyeClosed,
                         on ? "Perseus overlays are shown (markers, relationship arrows, link changes, violations).\nClick to hide them all."
                            : "Perseus overlays are hidden.\nClick to show them.");
-                    PlaceBadge(_markers, right, bar);
+                    right = PlaceBadge(_markers, right, bar) - Gap;
+                }
+                if (showGraph)
+                {
+                    bool on = config.OverlayVisibility.RelationshipsVisible;
+                    _graph.SetColors(on ? GraphOnFill : MarkersOffFill, on ? GraphOnHover : MarkersOffHover);
+                    _graph.SetIcon(on ? RelOn : RelOff,
+                        on ? "Relationship arrows are shown (Relationship Viewer and relationship sets).\nClick to hide them."
+                           : "Relationship arrows are hidden.\nClick to show them." +
+                             (config.OverlayVisibility.Visible ? "" : "\n(All Perseus overlays are hidden by the other eye too.)"));
+                    PlaceBadge(_graph, right, bar);
                 }
             }
             catch (Exception ex)

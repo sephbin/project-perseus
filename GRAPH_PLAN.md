@@ -322,6 +322,14 @@ dashes, discs). This is also the first step of CLAUDE.md §6.4 P8 (shared scene 
 - The status-bar eye (`config/OverlayVisibility`) now shows / hides every Perseus overlay: markers, violation
   highlights and symbols, Link Changes / Link Sync highlights, Relationship Viewer arrows and relationship sets.
 
+### Relationships eye + clickable arrows (2026-12-02, user request)
+
+- A second status-bar badge (relationships eye) shows / hides only the relationship arrows (panel and sets); the main eye
+  still hides every Perseus overlay. Kept in relationship_sets.json (ShowRelationships).
+- Every arrow has a midpoint disc that is a click target (`graph/GraphBadges`, ui/BadgeHitOverlay): click selects the
+  'from' element (Ctrl adds), right-click menu with **Flip To/From room** for door / window room arrows (Revit's flip on
+  every chosen door, one undo step; also on the Relationship Viewer's row menu), select / zoom / open the viewer.
+
 ### Stage 3 as built (2026-12-01)
 
 - Plugin data: `graph/EdgeLog` (schema `PerseusGraphEdgeEvents`, one DataStorage per edit, `models/GraphEdgeEvent`:

@@ -322,6 +322,7 @@
     <Compile Include="models\RelationshipSet.cs" />
     <Compile Include="graph\RelationshipSetStore.cs" />
     <Compile Include="graph\RelationshipSetEngine.cs" />
+    <Compile Include="graph\GraphBadges.cs" />
     <Compile Include="ui\SetViewsDialog.cs" />
     <Compile Include="models\GraphEdge.cs" />
     <Compile Include="models\GraphEdgeType.cs" />

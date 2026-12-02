@@ -109,8 +109,10 @@ namespace ProjectPerseus.ui
             int w = r.Right - r.Left, h = r.Bottom - r.Top;
             if (!(spanU > 0) || !(spanV > 0) || w <= 0 || h <= 0) return false;
             double pxU = w / spanU, pxV = h / spanV;
-            bool panelShown = panel.IsVisible && panel.WindowState != WindowState.Minimized;
-            TryGetRect(new WindowInteropHelper(panel).Handle, out int pl, out int pt, out int pr, out int pb);
+            // panel: the window whose area the targets avoid (none for graph/GraphBadges when the panel is closed).
+            bool panelShown = panel != null && panel.IsVisible && panel.WindowState != WindowState.Minimized;
+            int pl = 0, pt = 0, pr = 0, pb = 0;
+            if (panel != null) TryGetRect(new WindowInteropHelper(panel).Handle, out pl, out pt, out pr, out pb);
             targets = new List<Target>();
             foreach (var hit in hits)
             {

@@ -28,6 +28,7 @@ namespace ProjectPerseus.graph
         internal const string Layer = "graphsets";
 
         private static bool _dirty = true;
+        private static bool _badgesPending = true;
         private static DateTime _due = DateTime.MinValue;
         private static TimeSpan _gap = TimeSpan.FromMilliseconds(400);
         private static bool _drawn;
@@ -61,6 +62,11 @@ namespace ProjectPerseus.graph
 
         private static void OnIdling(object sender, IdlingEventArgs e)
         {
+            if (_badgesPending && sender is UIApplication first)
+            {
+                _badgesPending = false;
+                GraphBadges.EnsureStarted(first.MainWindowHandle);   // arrows clickable from the first idle on
+            }
             if (!_dirty || DateTime.UtcNow < _due) return;
             try
             {

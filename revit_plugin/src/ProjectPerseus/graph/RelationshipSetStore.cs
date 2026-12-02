@@ -34,6 +34,8 @@ namespace ProjectPerseus.graph
         private class FileModel
         {
             public int Version { get; set; } = 1;
+            /// <summary>The relationships eye in the status bar (config/OverlayVisibility.RelationshipsVisible).</summary>
+            public bool ShowRelationships { get; set; } = true;
             public List<RelationshipSet> Sets { get; set; } = new List<RelationshipSet>();
             /// <summary>Per published set (RelationshipSet.Key): this user's switch.</summary>
             public Dictionary<string, bool> Prefs { get; set; } = new Dictionary<string, bool>();
@@ -81,6 +83,20 @@ namespace ProjectPerseus.graph
         internal static IEnumerable<RelationshipSet> AllSets => Sets.Concat(Published);
         internal static string ActiveSource => _activeSource ?? "";
         internal static bool AnyEnabled => AllSets.Any(s => s.Enabled);
+
+        /// <summary>Relationship arrows shown (the relationships eye); kept in the local file only (a per-computer view setting).</summary>
+        internal static bool ShowRelationships
+        {
+            get { EnsureLoaded(); return _data.ShowRelationships; }
+            set
+            {
+                EnsureLoaded();
+                if (_data.ShowRelationships == value) return;
+                _data.ShowRelationships = value;
+                Save();
+                RaiseChanged();
+            }
+        }
 
         /// <summary>Once on the Revit main thread (OnStartup): loads the local library; the server is asked when a model opens.</summary>
         internal static void Initialize()

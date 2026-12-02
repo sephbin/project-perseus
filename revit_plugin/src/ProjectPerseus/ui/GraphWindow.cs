@@ -795,15 +795,29 @@ namespace ProjectPerseus.ui
             Item("Select the 'to' element", () => SelectEnds(false, true));
             Item("Select both", () => SelectEnds(true, true));
             menu.Items.Add(new Separator());
+            var flip = Item("Flip To/From room", FlipSelectedDoors);
             var rp = Item("Re-point…", Repoint);
             var rm = Item("Remove", RemoveSelected);
             menu.Opened += (s, e) =>
             {
                 foreach (var m in menu.Items.OfType<MenuItem>()) m.IsEnabled = Selected().Count > 0;
                 rp.IsEnabled = _repoint.IsEnabled;
+                flip.IsEnabled = FlipDoors().Count > 0;
+                flip.Header = FlipDoors().Count > 1 ? $"Flip To/From room of {FlipDoors().Count} doors" : "Flip To/From room";
                 rm.IsEnabled = _remove.IsEnabled;
             };
             return menu;
+        }
+
+        // Doors / windows of the selected To room / From room rows (each once).
+        private List<long> FlipDoors() =>
+            Selected().Where(r => r.Edge.TypeKey == DerivedEdgeTypes.ToRoom || r.Edge.TypeKey == DerivedEdgeTypes.FromRoom)
+                      .Select(r => r.Edge.FromId).Distinct().ToList();
+
+        private void FlipSelectedDoors()
+        {
+            var doors = FlipDoors();
+            if (doors.Count > 0) GraphBadges.Flip(doors);   // the model change re-collects the panel
         }
 
         // ── editing your own relationships (graph/EdgeEditor; API context inside) ──

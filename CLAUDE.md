@@ -150,7 +150,9 @@ ProjectPerseus/
 │                                 start (violations, ids, highlights, ownership, markers, federator, keyschedules); checked in Plugin.OnStartup
 │                                 and SyncOrchestrator (Subscribe / DocumentOpened / sync). For bisecting crashes; no file = all on.
 │                                 Parts: violations.changed / .failures / .links (ViolationDetector), .cache, .poller; a parent covers its parts.
-│   └── OverlayVisibility.cs      NEW (2026-12-02). The status-bar eye = one switch for every Perseus overlay: markers, violation highlights /
+│   └── OverlayVisibility.cs      NEW (2026-12-02). Second eye (relationships): RelationshipsVisible (RelationshipSetStore.ShowRelationships)
+│                                 gates only ChangeHighlightServer's arrows; RelationshipsToShow shows its badge (cyan, nodes + arrow).
+│                                 The status-bar eye = one switch for every Perseus overlay: markers, violation highlights /
 │                                 symbols, ChangeHighlightServer (Link Changes, Link Sync, Graph arrows + sets). Stored in MarkerSetStore.ShowMarkers;
 │                                 AnyToShow decides whether the eye is shown.
 ├── logging/                      NEW (P7, 2026-05-30). Single logging front door.
@@ -248,6 +250,10 @@ ProjectPerseus/
 │   ├── RelationshipSetEngine.cs  NEW (2026-12-02). Draws enabled sets in the views they show in (with the panel closed too): Idling,
 │   │                             dirty on ViewActivated / model change (GraphController) / store change; CollectView with the set's Show
 │   │                             filter, Shown() = hidden types + From / To filters; layer "graphsets". Gap scales with evaluation time.
+│   ├── GraphBadges.cs            NEW (2026-12-02). Relationship arrows clickable (panel open or not): ui/BadgeHitOverlay over each arrow's
+│   │                             midpoint disc (ChangeHighlightServer hits "g|type|from|to"); click selects the 'from' element (Ctrl adds),
+│   │                             right-click: Flip To/From room (door / window room arrows, FamilyInstance.FlipFromToRoom, one transaction,
+│   │                             others' checkouts skipped), select ends, zoom, open the viewer. 150 ms tick; started at first idle.
 │   ├── EdgeEditor.cs             The only write path: Connect (From / To filters, no self, cardinality: single-from replaces, single-to
 │   │                             refuses), Disconnect, MoveToConfiguredStore; Apply = parameters first, one transaction ("Perseus: Edit
 │   │                             relationships"), index invalidated, both ends -> IdAutoAssignController.QueueChanged.

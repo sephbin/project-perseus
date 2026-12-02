@@ -175,6 +175,12 @@ namespace ProjectPerseus.federator
         /// <summary>Any highlight or arrow is set (for the status-bar eye).</summary>
         internal bool HasContent { get { lock (_lock) return _items.Count > 0 || _links.Count > 0; } }
 
+        /// <summary>Any relationship arrow is set (for the relationships eye).</summary>
+        internal bool HasLinks { get { lock (_lock) return _links.Count > 0; } }
+
+        /// <summary>Drawing switches changed (the relationships eye): rebuild every view's batches.</summary>
+        internal void Invalidate() { lock (_lock) _version++; }
+
         // ── IExternalServer ──
         public Guid GetServerId() => ServerId;
         public ExternalServiceId GetServiceId() => ExternalServices.BuiltInExternalServices.DirectContext3DService;
@@ -223,7 +229,7 @@ namespace ProjectPerseus.federator
                 List<Item> items;
                 List<Link> links;
                 int version;
-                lock (_lock) { items = _items; links = _links; version = _version; }
+                lock (_lock) { items = _items; links = config.OverlayVisibility.RelationshipsVisible ? _links : new List<Link>(); version = _version; }
                 long viewKey = view.Id.GetIdValue();
                 if (items.Count == 0 && links.Count == 0) { SetHits(viewKey, null); return; }
 
@@ -245,7 +251,7 @@ namespace ProjectPerseus.federator
                     var hits = new List<BadgeHit>();
                     var built = visible.Count == 0 ? new List<Batch>()
                               : lod.Dots ? BuildDots(items, visible, frame, version, lod.Fpp, hits) : Build(items, lod.Build, frame, version, hits);
-                    if (visibleLinks.Count > 0) built.AddRange(BuildLinks(links, visibleLinks, frame));
+                    if (visibleLinks.Count > 0) built.AddRange(BuildLinks(links, visibleLinks, frame, hits));
                     SetHits(viewKey, hits);
                     cached = new KeyValuePair<string, List<Batch>>(key, built);
                     _cache[viewKey] = cached;
@@ -443,7 +449,9 @@ namespace ProjectPerseus.federator
         private const double LaneGap = 1.6 * Mm;
 
         /// <summary>Relationship arrows: one colour batch per arrow colour, halos white (selection colour when emphasised).</summary>
-        private List<Batch> BuildLinks(List<Link> links, List<int> visible, Frame f)
+        private const double MidR = 1.25 * Mm;   // the arrow's midpoint disc (click target, graph/GraphBadges)
+
+        private List<Batch> BuildLinks(List<Link> links, List<int> visible, Frame f, List<BadgeHit> hits)
         {
             var tints = new Dictionary<int, KeyValuePair<Color, Layer3D>>();
             Layer3D TintOf(byte r, byte g, byte b)
@@ -514,6 +522,15 @@ namespace ProjectPerseus.federator
                 }
                 OverlayShapes.Disc(t, from, StartDot * s, 20);
                 colour.AddTris(f, t, aw);
+                // Midpoint disc: shows the arrow can be clicked (graph/GraphBadges puts its click target here).
+                if (!l.Faded && !string.IsNullOrEmpty(l.Key) && span > 4 * MidR * s)
+                {
+                    var mid = from + (to - from) * 0.5;
+                    double r = MidR * s * (l.Emphasis ? 1.25 : 1);
+                    t.Clear(); OverlayShapes.Disc(t, mid, r + Halo * s, 24); halo.AddTris(f, t, aw);
+                    t.Clear(); OverlayShapes.Disc(t, mid, r, 24); colour.AddTris(f, t, aw + eps);
+                    hits.Add(Hit(f, "g|" + l.Key, mid, aw, r + Halo * s));
+                }
             }
             var batches = new List<Batch>();
             AddBatches(batches, white, new Color(255, 255, 255), lines: false);
