@@ -105,7 +105,11 @@ namespace ProjectPerseus.graph
             }
             if (problem != null) { Refused.Add(problem); return false; }
             var existing = _index?.Out(from.Id.GetIdValue()).Where(e => e.Type.Key == t.Key).ToList() ?? new List<GraphIndex.StoredEdge>();
-            if (existing.Any(e => e.ToId == to.Id.GetIdValue() && !e.Misplaced)) return true;   // already there
+            if (existing.Any(e => e.ToId == to.Id.GetIdValue() && !e.Misplaced))
+            {
+                Notes.Add($"'{GraphCollector.Describe(from)}' already '{t.Label}' '{GraphCollector.Describe(to)}': nothing to add.");
+                return true;
+            }
             if (EdgeFold.SingleFrom(t.Cardinality))
             {
                 foreach (var e in existing.Where(e => e.ToId != to.Id.GetIdValue()))

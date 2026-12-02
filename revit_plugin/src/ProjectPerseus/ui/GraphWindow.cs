@@ -856,6 +856,7 @@ namespace ProjectPerseus.ui
 
         private void SetEditStatus(string text, bool warn)
         {
+            if (!string.IsNullOrEmpty(text)) Log.Info($"[Graph] {(warn ? "edit refused / problem" : "edit")}: {text}");
             _editStatus.Text = text ?? "";
             _editStatus.Foreground = warn ? WarnBrush : Muted;
         }
@@ -873,6 +874,9 @@ namespace ProjectPerseus.ui
                     var picked = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).Where(x => x != null).ToList();
                     if (picked.Count == 0 && _result != null) picked = _result.Seeds.Select(id => doc.GetElement(RevitExtensions.CreateId(id))).Where(x => x != null).ToList();
                     var froms = picked.Where(x => EdgeEditor.FromProblem(type, x) == null).ToList();
+                    Log.Info($"[Graph] connect '{type.Key}': {picked.Count} element(s) selected ({string.Join(", ", picked.Take(3).Select(GraphCollector.Describe))}" +
+                             $"{(picked.Count > 3 ? ", ..." : "")}), {froms.Count} match its From filter ({(RuleFilter.IsEmpty(type.FromFilter) ? "any element" : RuleFilter.Describe(type.FromFilter))}); " +
+                             $"To filter: {(RuleFilter.IsEmpty(type.ToFilter) ? "any element" : RuleFilter.Describe(type.ToFilter))}; view '{uidoc.ActiveView?.Name}' ({uidoc.ActiveView?.ViewType})");
                     if (froms.Count == 0)
                     {
                         SetEditStatus(picked.Count == 0 ? $"Select the elements that '{type.Label}' starts from, then Connect."
@@ -881,12 +885,19 @@ namespace ProjectPerseus.ui
                     }
                     var exclude = new HashSet<long>(froms.Select(x => x.Id.GetIdValue()));
                     ARDB.Reference r;
+                    var endFilter = new EndFilter(type, exclude);
                     try
                     {
-                        r = uidoc.Selection.PickObject(Autodesk.Revit.UI.Selection.ObjectType.Element, new EndFilter(type, exclude),
+                        r = uidoc.Selection.PickObject(Autodesk.Revit.UI.Selection.ObjectType.Element, endFilter,
                             $"Pick what {(froms.Count == 1 ? "'" + GraphCollector.Describe(froms[0]) + "'" : froms.Count + " elements")} '{type.Label}' (Esc to cancel)");
                     }
-                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { SetEditStatus("Connect cancelled.", false); return; }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException)
+                    {
+                        Log.Info($"[Graph] connect pick: {endFilter.Summary()}");
+                        SetEditStatus("Connect cancelled." + (endFilter.RefusedCount > 0 ? $" {endFilter.RefusedCount} element(s) under the cursor couldn't be picked, e.g. {endFilter.FirstReason}" : ""), endFilter.RefusedCount > 0);
+                        return;
+                    }
+                    Log.Info($"[Graph] connect pick: {endFilter.Summary()}");
                     var to = doc.GetElement(r);
                     var editor = new EdgeEditor(doc, GraphIndex.For(doc));
                     foreach (var f in froms) editor.Connect(type, f, to);
@@ -992,12 +1003,36 @@ namespace ProjectPerseus.ui
         {
             private readonly GraphEdgeType _type;
             private readonly HashSet<long> _exclude;
+            // Elements hovered and refused (distinct), by category, and the first reason: logged after the pick.
+            private readonly HashSet<long> _refused = new HashSet<long>();
+            private readonly Dictionary<string, int> _refusedCats = new Dictionary<string, int>();
+            private int _allowed;
+            internal string FirstReason { get; private set; }
+            internal int RefusedCount => _refused.Count;
             public EndFilter(GraphEdgeType type, HashSet<long> exclude) { _type = type; _exclude = exclude; }
             public bool AllowElement(ARDB.Element e)
             {
-                try { return e != null && !_exclude.Contains(e.Id.GetIdValue()) && EdgeEditor.ToProblem(_type, e) == null; }
-                catch { return false; }
+                try
+                {
+                    if (e == null) return false;
+                    long id = e.Id.GetIdValue();
+                    string why = _exclude.Contains(id) ? "it is one of the elements being connected" : EdgeEditor.ToProblem(_type, e);
+                    if (why == null) { _allowed++; return true; }
+                    if (_refused.Add(id))
+                    {
+                        string cat = e.Category?.Name ?? "(no category)";
+                        _refusedCats.TryGetValue(cat, out int n);
+                        _refusedCats[cat] = n + 1;
+                        if (FirstReason == null) FirstReason = why;
+                    }
+                    return false;
+                }
+                catch (Exception ex) { if (FirstReason == null) FirstReason = ex.Message; return false; }
             }
+            internal string Summary() =>
+                $"{_allowed} hover(s) accepted, {_refused.Count} element(s) refused" +
+                (_refusedCats.Count == 0 ? "" : $" ({string.Join(", ", _refusedCats.OrderByDescending(k => k.Value).Take(6).Select(k => $"{k.Key} {k.Value}"))})") +
+                (FirstReason == null ? "" : $"; first reason: {FirstReason}");
             public bool AllowReference(ARDB.Reference reference, ARDB.XYZ position) => false;
         }
 
