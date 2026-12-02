@@ -35,6 +35,10 @@ namespace ProjectPerseus.graph
         }
 
         private static readonly Dictionary<Document, GraphIndex> _all = new Dictionary<Document, GraphIndex>();
+        private static readonly Dictionary<Document, string> _lastReport = new Dictionary<Document, string>();
+
+        // What the last build read (diagnostics): records, folded edges, and why some weren't kept.
+        private int _records, _folded, _unknownType, _holderGone, _targetGone, _paramEdges;
         private static readonly HashSet<Document> _dirty = new HashSet<Document>();
 
         internal string DocGuid { get; private set; }
@@ -79,7 +83,7 @@ namespace ProjectPerseus.graph
         internal static void Forget(Document doc)
         {
             if (doc == null) return;
-            lock (_all) { _all.Remove(doc); _dirty.Remove(doc); }
+            lock (_all) { _all.Remove(doc); _dirty.Remove(doc); _lastReport.Remove(doc); }
         }
 
         private static GraphIndex Build(Document doc, string guid)
@@ -87,7 +91,11 @@ namespace ProjectPerseus.graph
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var idx = new GraphIndex { DocGuid = guid, Catalog = EdgeTypeCatalog.For(guid) };
             var types = idx.Catalog.All.Where(t => t.Source == EdgeSource.Authored).ToDictionary(t => t.Key);
-            if (types.Count == 0) return idx;
+            if (types.Count == 0)
+            {
+                Report(doc, $"no relationship types loaded for this model yet (server list: {(EdgeTypesCache.Get(guid) == null ? "not loaded" : "empty")})");
+                return idx;
+            }
             try { idx.ReadPluginData(doc, types); }
             catch (Exception ex) { Log.Warn($"[Graph] reading relationship records failed: {ex.Message}"); }
             foreach (var t in types.Values)
@@ -96,21 +104,42 @@ namespace ProjectPerseus.graph
                 catch (Exception ex) { Log.Info($"[Graph] reading '{t.Key}' parameters: {ex.Message}"); }
             }
             idx.Finish();
+            // One line whenever what the model holds changes (not on every rebuild): enough to tell "not stored" from "not shown".
+            Report(doc, $"{idx._records} plugin-data record(s) -> {idx._folded} current; kept {idx._edges.Count - idx._paramEdges}" +
+                        (idx._unknownType + idx._holderGone + idx._targetGone > 0
+                            ? $" (not kept: {idx._unknownType} of an unknown / switched-off type, {idx._holderGone} whose 'from' element is gone; {idx._targetGone} kept with a missing target)" : "") +
+                        $"; parameter store: {idx._paramEdges}; by type: " +
+                        (idx._edges.Count == 0 ? "none" : string.Join(", ", idx._edges.GroupBy(e => e.Type.Key).Select(g => $"{g.Key} {g.Count()}"))) +
+                        $"; types loaded: {string.Join(", ", types.Keys)}");
             if (clock.ElapsedMilliseconds > 300)
                 Log.Info($"[Graph] relationship index: {idx._edges.Count} edge(s) of {types.Count} type(s) in {clock.ElapsedMilliseconds} ms");
             return idx;
         }
 
+        private static void Report(Document doc, string text)
+        {
+            lock (_all)
+            {
+                if (_lastReport.TryGetValue(doc, out var last) && last == text) return;
+                _lastReport[doc] = text;
+            }
+            Log.Info($"[Graph] relationships in '{doc.Title}': {text}");
+        }
+
         private void ReadPluginData(Document doc, Dictionary<string, GraphEdgeType> types)
         {
             var events = EdgeLog.All(doc);
+            _records = events.Count;
             if (events.Count == 0) return;
-            foreach (var e in EdgeFold.Fold(events, k => types.TryGetValue(k, out var t) && EdgeFold.SingleFrom(t.Cardinality)))
+            var folded = EdgeFold.Fold(events, k => types.TryGetValue(k, out var t) && EdgeFold.SingleFrom(t.Cardinality));
+            _folded = folded.Count;
+            foreach (var e in folded)
             {
-                if (!types.TryGetValue(e.Type, out var type)) continue;   // type deleted / switched off: not shown
+                if (!types.TryGetValue(e.Type, out var type)) { _unknownType++; continue; }   // type deleted / switched off: not shown
                 var from = doc.GetElement(e.From);
-                if (from == null) continue;                               // its holder is gone: nothing to show
+                if (from == null) { _holderGone++; continue; }                               // its holder is gone: nothing to show
                 var to = string.IsNullOrEmpty(e.To) ? null : doc.GetElement(e.To);
+                if (to == null) _targetGone++;
                 Add(new StoredEdge
                 {
                     Type = type, FromId = from.Id.GetIdValue(), FromUid = e.From,
@@ -135,6 +164,7 @@ namespace ProjectPerseus.graph
                         ToId = to?.Id.GetIdValue() ?? 0, ToUid = to?.UniqueId, ToName = to != null ? ElementNames.Of(to) : r.Name,
                         Store = GraphEdgeType.Parameter, Status = status,
                     });
+                    _paramEdges++;
                 }
             }
         }

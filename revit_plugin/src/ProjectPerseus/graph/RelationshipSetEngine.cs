@@ -82,7 +82,18 @@ namespace ProjectPerseus.graph
                 var view = uidoc.ActiveView;
                 var sets = view == null ? new List<RelationshipSet>()
                     : RelationshipSetStore.AllSets.Where(s => s.Enabled && s.ShowsIn(view.UniqueId, view.Name, out _)).ToList();
-                if (sets.Count == 0) { Clear(uidoc); LastSummary = ""; return; }
+                if (sets.Count == 0)
+                {
+                    Clear(uidoc);
+                    LastSummary = "";
+                    string none = $"none|{view?.Id.GetIdValue()}";
+                    if (none != _lastNote && RelationshipSetStore.AnyEnabled)
+                    {
+                        _lastNote = none;
+                        Log.Info($"[RelationshipSets] '{view?.Name}': no switched-on set shows in this view ({string.Join("; ", RelationshipSetStore.AllSets.Where(s => s.Enabled).Select(s => $"{s.Name}: {s.ViewsSummary}"))})");
+                    }
+                    return;
+                }
 
                 var clock = Stopwatch.StartNew();
                 var catalog = EdgeTypeCatalog.For(guid);
@@ -104,7 +115,7 @@ namespace ProjectPerseus.graph
                 // Slow views (thousands of elements): leave Revit room between evaluations.
                 _gap = TimeSpan.FromMilliseconds(Math.Max(400, Math.Min(10000, clock.ElapsedMilliseconds * 2)));
                 LastSummary = $"{sets.Count} set(s) in this view: {edges} relationship(s), {links.Count} drawn";
-                string note = $"{sets.Count}|{edges}|{links.Count}";
+                string note = $"{view.Id.GetIdValue()}|{sets.Count}|{edges}|{links.Count}";
                 if (note != _lastNote || clock.ElapsedMilliseconds > 500)
                 {
                     _lastNote = note;

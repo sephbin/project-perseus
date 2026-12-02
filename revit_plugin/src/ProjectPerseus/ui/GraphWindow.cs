@@ -65,6 +65,7 @@ namespace ProjectPerseus.ui
 
         private ARDB.Document _doc;
         private GraphIndex _lastIndex;
+        private string _lastPanelNote;
         private string _docGuid;
         private EdgeTypeCatalog _catalog = EdgeTypeCatalog.For(null);
         private GraphCollector.Result _result;
@@ -520,6 +521,15 @@ namespace ProjectPerseus.ui
                 _result = null;
             }
             if (clock.ElapsedMilliseconds > 500) Log.Info($"[Graph] collected {_result?.Edges.Count ?? 0} edge(s) around {seeds.Count} element(s) in {clock.ElapsedMilliseconds} ms");
+            int authored = _result?.Edges.Count(e => e.Stored != null) ?? 0;
+            string panelNote = $"{(_viewScope ? "view" : "selection")}|{string.Join(",", seeds.Take(5).Select(s => s.GetIdValue()))}|{authored}|{_result?.Edges.Count ?? 0}";
+            if (panelNote != _lastPanelNote)
+            {
+                _lastPanelNote = panelNote;
+                Log.Info($"[Graph] panel ({(_viewScope ? "active view" : seeds.Count + " selected")}): {_result?.Edges.Count ?? 0} relationship(s), {authored} of your own" +
+                         (_set != null ? $"; set loaded: {_set.Name}" : "") +
+                         $"; hidden types: {(Hidden.Count == 0 ? "none" : string.Join(", ", Hidden))}");
+            }
             try { _lastIndex = GraphIndex.For(doc); } catch { _lastIndex = null; }
             EvaluateEnds();
             _header.Text = _viewScope ? $"Active view: {uidoc.ActiveView?.Name} — {_result?.Seeds.Count ?? 0} element(s)" : HeaderText(doc, seeds);
