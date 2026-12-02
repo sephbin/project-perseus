@@ -25,7 +25,16 @@ namespace ProjectPerseus.ui
         private static readonly Color OwnershipFill  = Color.FromRgb(0x00, 0xA0, 0xE0); // PerseusCyan
         private static readonly Color OwnershipHover = Color.FromRgb(0x00, 0x86, 0xBD);
 
-        private static StatusBadge _ownership, _violations, _markers, _graph;
+        // _markers = the main "Perseus overlays" eye; _markerSets = the parameter markers eye; _graph = the relationships eye.
+        private static StatusBadge _ownership, _violations, _markers, _markerSets, _graph;
+
+        // Parameter markers on / off (config/OverlayVisibility.MarkersVisible): magenta ring when shown, grey when hidden.
+        private static readonly Color MarkerSetsOnFill  = Color.FromRgb(0xD6, 0x1F, 0x7E);
+        private static readonly Color MarkerSetsOnHover = Color.FromRgb(0xB5, 0x14, 0x67);
+        private static readonly Geometry MarkersOn = FrozenGeometry(
+            "M 8,1.2 A 4.8,4.8 0 1 1 7.99,1.2 Z M 8,4.4 A 1.6,1.6 0 1 1 7.99,4.4 Z");
+        private static readonly Geometry MarkersOff = FrozenGeometry(
+            "M 8,1.2 A 4.8,4.8 0 1 1 7.99,1.2 Z M 2,0.5 L 14,11.5");
 
         // Relationship arrows on / off (config/OverlayVisibility.RelationshipsVisible): cyan when shown, grey when hidden.
         private static readonly Color GraphOnFill   = Color.FromRgb(0x00, 0xA3, 0xC4);
@@ -85,6 +94,8 @@ namespace ProjectPerseus.ui
                 _violations.Clicked += () => SafeInvoke(OnViolationsClick, "violations");
                 _markers = new StatusBadge(revitHwnd, MarkersOnFill, MarkersOnHover);
                 _markers.Clicked += () => SafeInvoke(ToggleMarkers, "markers");
+                _markerSets = new StatusBadge(revitHwnd, MarkerSetsOnFill, MarkerSetsOnHover);
+                _markerSets.Clicked += () => SafeInvoke(ToggleMarkerSets, "parameter markers");
                 _graph = new StatusBadge(revitHwnd, GraphOnFill, GraphOnHover);
                 _graph.Clicked += () => SafeInvoke(ToggleRelationships, "relationships");
                 markers.MarkerSetStore.Changed += Place;
@@ -157,16 +168,31 @@ namespace ProjectPerseus.ui
             {
                 _timer?.Stop();
                 markers.MarkerSetStore.Changed -= Place;
-                _ownership?.Close(); _violations?.Close(); _markers?.Close(); _graph?.Close();
+                _ownership?.Close(); _violations?.Close(); _markers?.Close(); _markerSets?.Close(); _graph?.Close();
             }
             catch { /* shutting down */ }
-            _ownership = _violations = _markers = _graph = null;
+            _ownership = _violations = _markers = _markerSets = _graph = null;
         }
 
-        // The relationships eye: Relationship Viewer arrows and relationship sets only.
+        // The relationships eye: Relationship Viewer arrows and relationship sets only. Clicked while the main eye is shut:
+        // opens the main eye and shows relationships (the other child keeps its own setting).
         private static void ToggleRelationships()
         {
-            config.OverlayVisibility.RelationshipsVisible = !config.OverlayVisibility.RelationshipsVisible;
+            if (!config.OverlayVisibility.Visible) { config.OverlayVisibility.RelationshipsVisible = true; config.OverlayVisibility.Visible = true; }
+            else config.OverlayVisibility.RelationshipsVisible = !config.OverlayVisibility.RelationshipsVisible;
+            RefreshView();
+        }
+
+        // The parameter markers eye, the same way.
+        private static void ToggleMarkerSets()
+        {
+            if (!config.OverlayVisibility.Visible) { config.OverlayVisibility.MarkersVisible = true; config.OverlayVisibility.Visible = true; }
+            else config.OverlayVisibility.MarkersVisible = !config.OverlayVisibility.MarkersVisible;
+            RefreshView();
+        }
+
+        private static void RefreshView()
+        {
             queue.OwnershipUiEvent.Run(a => { try { a.ActiveUIDocument?.RefreshActiveView(); } catch { /* no view */ } });
             Place();
         }
@@ -175,8 +201,7 @@ namespace ProjectPerseus.ui
         private static void ToggleMarkers()
         {
             config.OverlayVisibility.Visible = !config.OverlayVisibility.Visible;
-            queue.OwnershipUiEvent.Run(a => { try { a.ActiveUIDocument?.RefreshActiveView(); } catch { /* no view */ } });
-            Place();
+            RefreshView();
         }
 
         private static void SafeInvoke(Action action, string what)
@@ -210,12 +235,14 @@ namespace ProjectPerseus.ui
                 bool showViolations = revitShown && docShown && _violationCount > 0 && _violationDocKey == _activeDocKey;
                 bool showMarkers = revitShown && docShown && _markers != null && config.OverlayVisibility.AnyToShow;
                 bool showGraph = revitShown && docShown && _graph != null && config.OverlayVisibility.RelationshipsToShow;
+                bool showMarkerSets = revitShown && docShown && _markerSets != null && config.OverlayVisibility.MarkersToShow;
 
                 if (!showOwnership && _ownership.IsVisible) _ownership.Hide();
                 if (!showViolations && _violations.IsVisible) _violations.Hide();
                 if (!showMarkers && _markers != null && _markers.IsVisible) _markers.Hide();
                 if (!showGraph && _graph != null && _graph.IsVisible) _graph.Hide();
-                if (!showOwnership && !showViolations && !showMarkers && !showGraph) return;
+                if (!showMarkerSets && _markerSets != null && _markerSets.IsVisible) _markerSets.Hide();
+                if (!showOwnership && !showViolations && !showMarkers && !showGraph && !showMarkerSets) return;
 
                 if (_statusBar == IntPtr.Zero || !IsWindow(_statusBar) || !IsWindowVisible(_statusBar))
                     _statusBar = FindStatusBar(_revit);
@@ -256,17 +283,28 @@ namespace ProjectPerseus.ui
                     _markers.SetColors(on ? MarkersOnFill : MarkersOffFill, on ? MarkersOnHover : MarkersOffHover);
                     _markers.SetIcon(on ? EyeOpen : EyeClosed,
                         on ? "Perseus overlays are shown (markers, relationship arrows, link changes, violations).\nClick to hide them all."
-                           : "Perseus overlays are hidden.\nClick to show them.");
+                           : "Perseus overlays are hidden (markers and relationships too).\nClick to show them."); 
                     right = PlaceBadge(_markers, right, bar) - Gap;
+                }
+                // Children: shown as off while the main eye is shut (a click then opens the main eye and that child).
+                if (showMarkerSets)
+                {
+                    bool on = config.OverlayVisibility.MarkersShown;
+                    _markerSets.SetColors(on ? MarkerSetsOnFill : MarkersOffFill, on ? MarkerSetsOnHover : MarkersOffHover);
+                    _markerSets.SetIcon(on ? MarkersOn : MarkersOff,
+                        on ? "Parameter markers are shown.\nClick to hide them."
+                           : !config.OverlayVisibility.Visible ? "Parameter markers are hidden: all Perseus overlays are off.\nClick to show overlays and markers."
+                           : "Parameter markers are hidden.\nClick to show them.");
+                    right = PlaceBadge(_markerSets, right, bar) - Gap;
                 }
                 if (showGraph)
                 {
-                    bool on = config.OverlayVisibility.RelationshipsVisible;
+                    bool on = config.OverlayVisibility.RelationshipsShown;
                     _graph.SetColors(on ? GraphOnFill : MarkersOffFill, on ? GraphOnHover : MarkersOffHover);
                     _graph.SetIcon(on ? RelOn : RelOff,
                         on ? "Relationship arrows are shown (Relationship Viewer and relationship sets).\nClick to hide them."
-                           : "Relationship arrows are hidden.\nClick to show them." +
-                             (config.OverlayVisibility.Visible ? "" : "\n(All Perseus overlays are hidden by the other eye too.)"));
+                           : !config.OverlayVisibility.Visible ? "Relationship arrows are hidden: all Perseus overlays are off.\nClick to show overlays and relationships."
+                           : "Relationship arrows are hidden.\nClick to show them.");
                     PlaceBadge(_graph, right, bar);
                 }
             }

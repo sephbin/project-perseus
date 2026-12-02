@@ -49,7 +49,7 @@ namespace ProjectPerseus.graph
         private static void Tick()
         {
             if (_overlay == null || _busy) return;
-            bool on = config.OverlayVisibility.Visible && config.OverlayVisibility.RelationshipsVisible &&
+            bool on = config.OverlayVisibility.RelationshipsShown &&
                       federator.ChangeHighlightServer.Instance.HasLinks && BadgeHitOverlay.RevitIsForeground();
             if (!on) { _overlay.HideTargets(); _viewSig = null; return; }
             _busy = true;

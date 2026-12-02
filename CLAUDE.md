@@ -150,11 +150,10 @@ ProjectPerseus/
 │                                 start (violations, ids, highlights, ownership, markers, federator, keyschedules); checked in Plugin.OnStartup
 │                                 and SyncOrchestrator (Subscribe / DocumentOpened / sync). For bisecting crashes; no file = all on.
 │                                 Parts: violations.changed / .failures / .links (ViolationDetector), .cache, .poller; a parent covers its parts.
-│   └── OverlayVisibility.cs      NEW (2026-12-02). Second eye (relationships): RelationshipsVisible (RelationshipSetStore.ShowRelationships)
-│                                 gates only ChangeHighlightServer's arrows; RelationshipsToShow shows its badge (cyan, nodes + arrow).
-│                                 The status-bar eye = one switch for every Perseus overlay: markers, violation highlights /
-│                                 symbols, ChangeHighlightServer (Link Changes, Link Sync, Graph arrows + sets). Stored in MarkerSetStore.ShowMarkers;
-│                                 AnyToShow decides whether the eye is shown.
+│   └── OverlayVisibility.cs      NEW (2026-12-02). The status-bar eyes: Visible = main "Perseus overlays" eye (overlays.json; markers,
+│                                 violation highlights / symbols, ChangeHighlightServer), MarkersVisible (MarkerSetStore.ShowMarkers) and
+│                                 RelationshipsVisible (RelationshipSetStore.ShowRelationships) = child eyes, drawn only with the main eye
+│                                 open (MarkersShown / RelationshipsShown); *ToShow decide which badges appear.
 ├── logging/                      NEW (P7, 2026-05-30). Single logging front door.
 │   ├── Log.cs                    Static Log.Info/Warn/Error/Exception/InitSession. Info is
 │                                 file only; Warn/Error/Exception also write to Sentry +

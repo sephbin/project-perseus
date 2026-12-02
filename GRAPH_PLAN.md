@@ -322,6 +322,12 @@ dashes, discs). This is also the first step of CLAUDE.md §6.4 P8 (shared scene 
 - The status-bar eye (`config/OverlayVisibility`) now shows / hides every Perseus overlay: markers, violation
   highlights and symbols, Link Changes / Link Sync highlights, Relationship Viewer arrows and relationship sets.
 
+### Three eyes (2026-12-02, user request)
+
+Status bar: **Perseus overlays** (main eye, every overlay), **Parameter markers** and **Relationships**. The two children
+show as off and draw nothing while the main eye is shut (each keeps its own setting); clicking a child then opens the
+main eye and that child. Main switch in `%AppData%\ProjectPerseus\overlays.json` (`config/OverlayVisibility`).
+
 ### Relationships eye + clickable arrows (2026-12-02, user request)
 
 - A second status-bar badge (relationships eye) shows / hides only the relationship arrows (panel and sets); the main eye

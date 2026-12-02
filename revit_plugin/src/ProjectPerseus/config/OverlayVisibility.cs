@@ -1,57 +1,84 @@
 using System;
+using System.IO;
+using Newtonsoft.Json;
 using ProjectPerseus.logging;
 
 namespace ProjectPerseus.config
 {
     /// <summary>
-    /// The status-bar eye (ui/StatusBadgeController): one switch for every Perseus overlay in the model views -
-    /// parameter markers (markers/MarkerEngine), violation highlights and symbols, and everything drawn by
-    /// federator/ChangeHighlightServer (Link Changes, Link Sync, the Relationship Viewer and relationship sets). Kept in
-    /// markers/MarkerSetStore's ShowMarkers setting (it was the markers-only switch before 2026-12-02), so the user's
-    /// choice survives restarts and older settings carry over. Hiding only stops drawing: nothing is switched off.
+    /// The status-bar eyes (ui/StatusBadgeController), three switches:
+    ///   Visible ("Perseus overlays", the main eye): every Perseus overlay in the model views - parameter markers,
+    ///     violation highlights and symbols, and federator/ChangeHighlightServer (Link Changes, Link Sync, relationship
+    ///     arrows). Kept in %AppData%\ProjectPerseus\overlays.json.
+    ///   MarkersVisible ("Parameter markers"): markers only (markers/MarkerSetStore.ShowMarkers, also the marker panel's
+    ///     "Show markers").
+    ///   RelationshipsVisible ("Relationships"): Relationship Viewer arrows and relationship sets only
+    ///     (graph/RelationshipSetStore.ShowRelationships).
+    /// A child shows only while the main eye is open too (MarkersShown / RelationshipsShown); each keeps its own setting
+    /// for when the main eye opens again. Hiding only stops drawing: nothing is switched off.
     /// </summary>
     internal static class OverlayVisibility
     {
-        /// <summary>Raised on the main thread after the switch changed (callers refresh the active view).</summary>
+        private static readonly string FilePath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProjectPerseus", "overlays.json");
+
+        private class FileModel { public bool Visible { get; set; } = true; }
+        private static FileModel _data;
+
+        /// <summary>Raised on the main thread after any of the switches changed (callers refresh the active view).</summary>
         internal static event Action Changed;
 
+        /// <summary>The main eye: every Perseus overlay.</summary>
         internal static bool Visible
         {
-            get
-            {
-                try { return markers.MarkerSetStore.ShowMarkers; }
-                catch { return true; }
-            }
+            get { Load(); return _data.Visible; }
             set
             {
-                if (Visible == value) return;
-                markers.MarkerSetStore.ShowMarkers = value;
-                Log.Info($"[Overlays] Perseus overlays {(value ? "shown" : "hidden")} (status-bar eye).");
-                try { Changed?.Invoke(); }
-                catch (Exception ex) { Log.Warn($"[Overlays] change handler failed: {ex.Message}"); }
+                Load();
+                if (_data.Visible == value) return;
+                _data.Visible = value;
+                Save();
+                Log.Info($"[Overlays] Perseus overlays {(value ? "shown" : "hidden")} (main eye).");
+                AfterChange();
             }
         }
 
-        /// <summary>
-        /// The relationships eye: Relationship Viewer arrows and relationship sets only (federator/ChangeHighlightServer's
-        /// arrow layers). Both eyes must be open for arrows to show. Stored in graph/RelationshipSetStore.
-        /// </summary>
+        /// <summary>The parameter markers eye (its own setting; drawn only while the main eye is open too).</summary>
+        internal static bool MarkersVisible
+        {
+            get { try { return markers.MarkerSetStore.ShowMarkers; } catch { return true; } }
+            set
+            {
+                if (MarkersVisible == value) return;
+                markers.MarkerSetStore.ShowMarkers = value;
+                Log.Info($"[Overlays] parameter markers {(value ? "shown" : "hidden")} (markers eye).");
+                AfterChange();
+            }
+        }
+
+        /// <summary>The relationships eye (its own setting; drawn only while the main eye is open too).</summary>
         internal static bool RelationshipsVisible
         {
-            get
-            {
-                try { return graph.RelationshipSetStore.ShowRelationships; }
-                catch { return true; }
-            }
+            get { try { return graph.RelationshipSetStore.ShowRelationships; } catch { return true; } }
             set
             {
                 if (RelationshipsVisible == value) return;
                 graph.RelationshipSetStore.ShowRelationships = value;
-                federator.ChangeHighlightServer.Instance.Invalidate();
                 Log.Info($"[Overlays] relationship arrows {(value ? "shown" : "hidden")} (relationships eye).");
-                try { Changed?.Invoke(); }
-                catch (Exception ex) { Log.Warn($"[Overlays] change handler failed: {ex.Message}"); }
+                AfterChange();
             }
+        }
+
+        /// <summary>Markers are drawn: main eye and markers eye open.</summary>
+        internal static bool MarkersShown => Visible && MarkersVisible;
+
+        /// <summary>Relationship arrows are drawn: main eye and relationships eye open.</summary>
+        internal static bool RelationshipsShown => Visible && RelationshipsVisible;
+
+        /// <summary>Some marker set is switched on (the markers eye is worth showing).</summary>
+        internal static bool MarkersToShow
+        {
+            get { try { return markers.MarkerSetStore.AnyEnabled; } catch { return false; } }
         }
 
         /// <summary>Relationship arrows could be drawn: relationship sets switched on, the Relationship Viewer open, or arrows set.</summary>
@@ -64,22 +91,49 @@ namespace ProjectPerseus.config
             }
         }
 
-        /// <summary>Something could be drawn (so the eye is worth showing): marker or relationship sets switched on,
-        /// highlights / arrows set, violation highlights on, or the Relationship Viewer open.</summary>
+        /// <summary>Something could be drawn (the main eye is worth showing).</summary>
         internal static bool AnyToShow
         {
             get
             {
                 try
                 {
-                    return markers.MarkerSetStore.AnyEnabled
-                           || graph.RelationshipSetStore.AnyEnabled
+                    return MarkersToShow || RelationshipsToShow
                            || federator.ChangeHighlightServer.Instance.HasContent
-                           || violations.ViolationHighlightController.IsEnabled
-                           || ui.GraphWindow.Instance != null;
+                           || violations.ViolationHighlightController.IsEnabled;
                 }
                 catch { return false; }
             }
+        }
+
+        // Redraw what depends on the switches: the highlight batches, the markers (engine re-evaluates), listeners.
+        private static void AfterChange()
+        {
+            try { federator.ChangeHighlightServer.Instance.Invalidate(); } catch { /* not registered */ }
+            try { markers.MarkerSetStore.NotifyDisplayChanged(); } catch { /* markers off */ }
+            try { Changed?.Invoke(); }
+            catch (Exception ex) { Log.Warn($"[Overlays] change handler failed: {ex.Message}"); }
+        }
+
+        private static void Load()
+        {
+            if (_data != null) return;
+            try
+            {
+                if (File.Exists(FilePath)) _data = JsonConvert.DeserializeObject<FileModel>(File.ReadAllText(FilePath));
+            }
+            catch (Exception ex) { Log.Info($"[Overlays] {FilePath} unreadable ({ex.Message}); overlays shown."); }
+            if (_data == null) _data = new FileModel();
+        }
+
+        private static void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllText(FilePath, JsonConvert.SerializeObject(_data, Formatting.Indented));
+            }
+            catch (Exception ex) { Log.Warn($"[Overlays] save failed: {ex.Message}"); }
         }
     }
 }

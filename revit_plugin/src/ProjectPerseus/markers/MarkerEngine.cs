@@ -165,7 +165,8 @@ namespace ProjectPerseus.markers
             var sets = MarkerSetStore.AllSets.Where(s => s.Enabled).ToList();
             _evaluatedDoc = doc;
             string note = null;
-            if (!MarkerSetStore.ShowMarkers) note = "Markers are switched off.";
+            if (!config.OverlayVisibility.MarkersShown)
+                note = config.OverlayVisibility.Visible ? "Markers are switched off." : "Perseus overlays are hidden (status-bar eye).";
             else if (doc == null || view == null) note = "No model open.";
             else if (doc.IsFamilyDocument) note = "Markers aren't shown in the family editor.";
             else if (!ViolationScreenPositionEvent.IsProjectableView(view.ViewType))
@@ -614,7 +615,7 @@ namespace ProjectPerseus.markers
 
         private static List<OverlayLegendRow> BuildLegend(Dictionary<string, SetResult> results, bool viewOk)
         {
-            if (!viewOk || !MarkerSetStore.ShowMarkers) return null;
+            if (!viewOk || !config.OverlayVisibility.MarkersShown) return null;   // markers eye + main eye
             var sets = MarkerSetStore.AllSets.Where(s => s.Enabled && s.ShowLegend).ToList();
             // Selected counts ("2/10") only while the selection includes something the legend lists.
             bool showSelected = _selectedKeys.Count > 0 && sets.Any(set =>

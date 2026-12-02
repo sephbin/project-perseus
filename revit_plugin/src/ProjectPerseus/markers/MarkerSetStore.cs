@@ -128,6 +128,9 @@ namespace ProjectPerseus.markers
             EnsureLoaded();
         }
 
+        /// <summary>A display switch outside the store changed (config/OverlayVisibility's main eye): re-evaluate, nothing saved.</summary>
+        internal static void NotifyDisplayChanged() => RaiseChanged();
+
         /// <summary>Call after editing a set in place: saves, pushes later and tells the engine to re-evaluate.</summary>
         internal static void NotifyChanged()
         {

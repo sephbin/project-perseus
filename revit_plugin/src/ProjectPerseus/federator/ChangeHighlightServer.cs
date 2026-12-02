@@ -229,7 +229,7 @@ namespace ProjectPerseus.federator
                 List<Item> items;
                 List<Link> links;
                 int version;
-                lock (_lock) { items = _items; links = config.OverlayVisibility.RelationshipsVisible ? _links : new List<Link>(); version = _version; }
+                lock (_lock) { items = _items; links = config.OverlayVisibility.RelationshipsShown ? _links : new List<Link>(); version = _version; }
                 long viewKey = view.Id.GetIdValue();
                 if (items.Count == 0 && links.Count == 0) { SetHits(viewKey, null); return; }
 
