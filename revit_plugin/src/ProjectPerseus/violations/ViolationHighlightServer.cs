@@ -59,7 +59,7 @@ namespace ProjectPerseus.violations
         // ── IDirectContext3DServer ───────────────────────────────────────────────
         public bool CanExecute(View view)
         {
-            if (!IsEnabled || view == null) return false;
+            if (!IsEnabled || view == null || !config.OverlayVisibility.Visible) return false;   // status-bar eye
             var vt = view.ViewType;
             return vt == ViewType.ThreeD
                 || vt == ViewType.FloorPlan

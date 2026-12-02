@@ -55,7 +55,12 @@ namespace ProjectPerseus.graph
         // window re-collects once things settle.
         private static void OnDocumentChanged(object sender, Autodesk.Revit.DB.Events.DocumentChangedEventArgs e)
         {
-            try { GraphIndex.Invalidate(e.GetDocument()); GraphWindow.Instance?.OnDocumentChanged(e.GetDocument()); }
+            try
+            {
+                GraphIndex.Invalidate(e.GetDocument());
+                RelationshipSetEngine.OnModelChanged();
+                GraphWindow.Instance?.OnDocumentChanged(e.GetDocument());
+            }
             catch (Exception ex) { Log.Info($"[Graph] document changed: {ex.Message}"); }
         }
     }

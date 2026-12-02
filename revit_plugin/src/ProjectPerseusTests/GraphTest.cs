@@ -253,6 +253,42 @@ namespace ProjectPerseusTests
             Assert.AreEqual("2", RenderEdge(m, "{{ ServedBy | size }}", "room"));
         }
 
+        // ── RelationshipSet (saved Relationship Viewer filters) ──────────────
+
+        [TestMethod]
+        public void RelationshipSetShowsInPickedOrMatchingViews()
+        {
+            var set = new RelationshipSet();
+            Assert.IsTrue(set.AllViews);
+            Assert.IsTrue(set.ShowsIn("any", "Level 1", out _));
+            set.Views.Add(new MarkerSet.ViewRef { UniqueId = "v1", Name = "WF Level 1" });
+            Assert.IsTrue(set.ShowsIn("v1", "renamed", out _));
+            Assert.IsFalse(set.ShowsIn("v2", "Level 2", out _));
+            set.ViewRegex = "^wf ";
+            Assert.IsTrue(set.ShowsIn("v3", "WF Level 3", out _));
+            Assert.AreEqual("1 view + names matching ^wf", set.ViewsSummary);
+            set.ViewRegex = "(";
+            Assert.IsFalse(set.ShowsIn("v3", "WF Level 3", out string err));
+            Assert.IsNotNull(err);
+        }
+
+        [TestMethod]
+        public void RelationshipSetRoundTripsAndClonesDeeply()
+        {
+            var set = new RelationshipSet { Name = "Signs to rooms", HiddenTypes = { "level", "type" } };
+            set.FromFilter.Children.Add(RuleFilterNode.NewRule("Category", "one_of", "Signage"));
+            var json = JsonConvert.SerializeObject(set);
+            var back = JsonConvert.DeserializeObject<RelationshipSet>(json);
+            Assert.AreEqual("Signage", back.FromFilter.Children[0].Value);
+            CollectionAssert.AreEqual(new[] { "level", "type" }, back.HiddenTypes);
+            Assert.IsNull(JObject.Parse(json)["Published"]);   // where it came from is never saved
+            var copy = set.Clone();
+            copy.FromFilter.Children[0].Value = "Doors";
+            copy.HiddenTypes.Add("room");
+            Assert.AreEqual("Signage", set.FromFilter.Children[0].Value);
+            Assert.AreEqual(2, set.HiddenTypes.Count);
+        }
+
         [TestMethod]
         public void EdgeKeyIsTypeFromTo()
         {

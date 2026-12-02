@@ -36,6 +36,10 @@ namespace ProjectPerseus.ui
     /// Your own relationships (stage 3): Connect (pick a relationship type, then its target in Revit: every selected
     /// element that may hold it is connected), Re-point, Remove, and Move to the type's store when some sit in the other
     /// one; all through graph/EdgeEditor (filters, cardinality, checkouts; one undo step).
+    /// Sets (left column): the filters + hidden relationship types saved as models/RelationshipSet in the user's library
+    /// or published to the model / project / server (graph/RelationshipSetStore, like marker sets). Selecting a set loads
+    /// it (Active view scope); Save writes the panel's filters back; the tick draws the set in its views
+    /// (graph/RelationshipSetEngine, also with the panel closed); Views… picks the views (ui/SetViewsDialog).
     /// </summary>
     internal class GraphWindow : Window
     {
@@ -77,6 +81,13 @@ namespace ProjectPerseus.ui
         private readonly ComboBox _hopBox, _scopeBox;
         private readonly TextBlock _showSum, _fromSum, _toSum;
         private readonly Button _connect, _repoint, _remove, _move;
+
+        // ── sets ──
+        private RelationshipSet _set;          // the set loaded in the panel (null = none)
+        private bool _setModified, _fillingSets, _setBusy;
+        private readonly ListBox _setList;
+        private readonly TextBlock _setNote;
+        private readonly Button _saveSet, _setMore;
         private readonly TextBlock _editStatus;
         private readonly DispatcherTimer _collectTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
 
@@ -114,7 +125,7 @@ namespace ProjectPerseus.ui
         {
             Instance = this;
             Title = "Perseus — Graph";
-            Width = _width ?? 760;
+            Width = _width ?? 1020;
             Height = _height ?? 560;
             MinWidth = 560;
             MinHeight = 360;
@@ -196,9 +207,36 @@ namespace ProjectPerseus.ui
             root.Children.Add(editBar);
 
             var body = new Grid();
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            // ── sets: saved filters (private library + published), drawn in their views when ticked ──
+            var setsPanel = new DockPanel();
+            var setsHead = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            _setMore = MakeButton("More ▾", "Save as new, rename, delete, views, publish…", (s, e) => ShowSetMenu());
+            _setMore.MinWidth = 0;
+            setsHead.Children.Add(Docked(_setMore, Dock.Right));
+            _saveSet = MakeButton("Save", "Save the panel's filters and relationship types into the selected set", (s, e) => SaveSet());
+            _saveSet.MinWidth = 0;
+            _saveSet.Margin = new Thickness(0, 0, 4, 0);
+            setsHead.Children.Add(Docked(_saveSet, Dock.Right));
+            var newSet = MakeButton("New", "Save the panel's filters and relationship types as a new set", (s, e) => SaveSetAs());
+            newSet.MinWidth = 0;
+            newSet.Margin = new Thickness(0, 0, 4, 0);
+            setsHead.Children.Add(Docked(newSet, Dock.Right));
+            setsHead.Children.Add(new TextBlock { Text = "Sets", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            setsPanel.Children.Add(Docked(setsHead, Dock.Top));
+            _setNote = new TextBlock { Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+            setsPanel.Children.Add(Docked(_setNote, Dock.Bottom));
+            _setList = new ListBox { BorderBrush = LineBrush, ToolTip = "Select a set to load its filters. Tick it to draw it in its views (also with this panel closed)." };
+            ScrollViewer.SetHorizontalScrollBarVisibility(_setList, ScrollBarVisibility.Disabled);
+            _setList.SelectionChanged += (s, e) => { if (!_fillingSets) OnSetPicked(); };
+            setsPanel.Children.Add(_setList);
+            Grid.SetColumn(setsPanel, 0);
+            body.Children.Add(setsPanel);
 
             // ── left: relationship types (the legend) ──
             var left = new DockPanel();
@@ -219,7 +257,7 @@ namespace ProjectPerseus.ui
             left.Children.Add(editTypes);
             _typeList = new StackPanel();
             left.Children.Add(new ScrollViewer { Content = _typeList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderBrush = LineBrush });
-            Grid.SetColumn(left, 0);
+            Grid.SetColumn(left, 2);
             body.Children.Add(left);
 
             // ── right: search + edge list ──
@@ -262,7 +300,7 @@ namespace ProjectPerseus.ui
             _grid.MouseDoubleClick += (s, e) => { if (Selected().Count > 0) ZoomToSelected(); };
             _grid.ContextMenu = RowMenu();
             right.Children.Add(_grid);
-            Grid.SetColumn(right, 2);
+            Grid.SetColumn(right, 4);
             body.Children.Add(right);
             root.Children.Add(body);
             Content = root;
@@ -275,9 +313,13 @@ namespace ProjectPerseus.ui
             _grid.ItemsSource = _view;
 
             _collectTimer.Tick += (s, e) => { _collectTimer.Stop(); OwnershipUiEvent.Run(Collect); };
+            RelationshipSetStore.Reloaded += OnSetsReloaded;
+            RelationshipSetStore.Changed += OnSetsChanged;
             Closed += (s, e) =>
             {
                 Instance = null;
+                RelationshipSetStore.Reloaded -= OnSetsReloaded;
+                RelationshipSetStore.Changed -= OnSetsChanged;
                 _collectTimer.Stop();
                 _left = Left; _top = Top; _width = Width; _height = Height;
                 OwnershipUiEvent.Run(a =>
@@ -288,6 +330,7 @@ namespace ProjectPerseus.ui
             };
             UpdateScopeControls();
             FillTypes();
+            FillSets();
         }
 
         private enum FilterSlot { Show, From, To }
@@ -365,6 +408,7 @@ namespace ProjectPerseus.ui
             if (slot == FilterSlot.Show) ShowFilter = filter;
             else if (slot == FilterSlot.From) FromFilter = filter;
             else ToFilter = filter;
+            MarkSetModified();
             UpdateFilterSummaries();
             if (slot == FilterSlot.Show) { OwnershipUiEvent.Run(Collect); return; }
             OwnershipUiEvent.Run(a =>
@@ -564,6 +608,7 @@ namespace ProjectPerseus.ui
                 {
                     var key = (string)((CheckBox)s).Tag;
                     if (((CheckBox)s).IsChecked == true) Hidden.Remove(key); else Hidden.Add(key);
+                    MarkSetModified();
                     FillRows();
                     OwnershipUiEvent.Run(Draw);
                 };
@@ -586,6 +631,7 @@ namespace ProjectPerseus.ui
 
         private void SetAllTypes(bool on)
         {
+            MarkSetModified();
             Hidden.Clear();
             if (!on) foreach (var t in _catalog.All) Hidden.Add(t.Key);
             FillAll();
@@ -939,6 +985,285 @@ namespace ProjectPerseus.ui
                 catch { return false; }
             }
             public bool AllowReference(ARDB.Reference reference, ARDB.XYZ position) => false;
+        }
+
+        // ── sets (graph/RelationshipSetStore; drawn by graph/RelationshipSetEngine) ─────────
+
+        private void OnSetsReloaded() => Dispatcher.BeginInvoke(new Action(() => { if (Instance == this) FillSets(); }));
+
+        // Enabled switches / edits: only the note and ticks change, the list is kept (no reload while clicking).
+        private void OnSetsChanged() => Dispatcher.BeginInvoke(new Action(() => { if (Instance == this) UpdateSetNote(); }));
+
+        private void FillSets()
+        {
+            _fillingSets = true;
+            try
+            {
+                _setList.Items.Clear();
+                ListBoxItem pick = null;
+                void Header(string text)
+                {
+                    _setList.Items.Add(new ListBoxItem
+                    {
+                        Content = new TextBlock { Text = text, Foreground = Muted, FontSize = 11, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, _setList.Items.Count == 0 ? 0 : 6, 0, 0) },
+                        Focusable = false, IsHitTestVisible = false,
+                    });
+                }
+                void Row(RelationshipSet set)
+                {
+                    var check = new CheckBox { IsChecked = set.Enabled, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0),
+                                               ToolTip = "Draw this set in " + set.ViewsSummary + " (also with this panel closed)" };
+                    var s0 = set;
+                    check.Click += (s, e) => { s0.Enabled = check.IsChecked == true; RelationshipSetStore.NotifyChanged(); };
+                    var text = new StackPanel();
+                    text.Children.Add(new TextBlock { Text = set.Name, TextTrimming = TextTrimming.CharacterEllipsis });
+                    text.Children.Add(new TextBlock
+                    {
+                        Text = (set.AllViews ? "every view" : set.ViewsSummary) + (set.IsPublished ? $" · {set.Published.PublishedBy}" : ""),
+                        Foreground = Muted, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis,
+                    });
+                    var row = new DockPanel();
+                    row.Children.Add(Docked(check, Dock.Left));
+                    row.Children.Add(text);
+                    var item = new ListBoxItem { Content = row, Tag = set, ToolTip = string.IsNullOrWhiteSpace(set.Description) ? null : set.Description };
+                    _setList.Items.Add(item);
+                    if (_set != null && set.Key == _set.Key) pick = item;
+                }
+                Header("MY SETS");
+                if (RelationshipSetStore.Sets.Count == 0)
+                    _setList.Items.Add(new ListBoxItem { Content = new TextBlock { Text = "None yet: set the filters, then New.", Foreground = Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap }, Focusable = false, IsHitTestVisible = false });
+                foreach (var s in RelationshipSetStore.Sets.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)) Row(s);
+                foreach (var scope in new[] { ("source", "PUBLISHED · THIS MODEL"), ("project", "PUBLISHED · PROJECT"), ("server", "PUBLISHED · SERVER-WIDE") })
+                {
+                    var list = RelationshipSetStore.Published.Where(x => x.Published.Scope == scope.Item1).OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                    if (list.Count == 0) continue;
+                    Header(scope.Item2);
+                    foreach (var s in list) Row(s);
+                }
+                _setList.SelectedItem = pick;
+                if (pick == null && _set != null && !RelationshipSetStore.AllSets.Any(x => x.Key == _set.Key)) { _set = null; _setModified = false; }
+            }
+            finally { _fillingSets = false; }
+            UpdateSetNote();
+        }
+
+        private void UpdateSetNote()
+        {
+            var parts = new List<string>();
+            if (_set != null)
+                parts.Add($"Loaded: {_set.Name}" + (_setModified ? " (changed: Save to keep)" : "") +
+                          (_set.IsPublished ? $"\nPublished ({_set.Published.ScopeName}{(string.IsNullOrEmpty(_set.Published.Where) ? "" : ": " + _set.Published.Where)}) by {_set.Published.PublishedBy}: read only, use More ▾ > Edit a copy." : ""));
+            if (!string.IsNullOrEmpty(RelationshipSetEngine.LastSummary)) parts.Add("Drawn here: " + RelationshipSetEngine.LastSummary + ".");
+            if (!string.IsNullOrEmpty(RelationshipSetStore.ServerNote)) parts.Add(RelationshipSetStore.ServerNote);
+            _setNote.Text = string.Join("\n", parts);
+            _saveSet.IsEnabled = !_setBusy && (_set == null || !_set.IsPublished);
+            _saveSet.Content = _set == null || _set.IsPublished ? "Save…" : "Save";
+            _setMore.IsEnabled = !_setBusy;
+        }
+
+        private void MarkSetModified()
+        {
+            if (_set == null || _setModified) return;
+            _setModified = true;
+            UpdateSetNote();
+        }
+
+        // A set picked in the list: its filters and hidden types go into the panel (Active view scope, like its drawing).
+        private void OnSetPicked()
+        {
+            var set = (_setList.SelectedItem as ListBoxItem)?.Tag as RelationshipSet;
+            if (set == null || (_set != null && set.Key == _set.Key)) return;
+            if (_set != null && _setModified && !_set.IsPublished)
+            {
+                var r = MessageBox.Show(this, $"Save the changes to \"{_set.Name}\" first?", "Perseus — Graph", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (r == MessageBoxResult.Cancel) { FillSets(); return; }
+                if (r == MessageBoxResult.Yes) WriteIntoSet(_set);
+            }
+            LoadSet(set);
+        }
+
+        private void LoadSet(RelationshipSet set)
+        {
+            _set = set;
+            _setModified = false;
+            ShowFilter = set.ShowFilter?.Clone() ?? RuleFilterNode.NewGroup();
+            FromFilter = set.FromFilter?.Clone() ?? RuleFilterNode.NewGroup();
+            ToFilter = set.ToFilter?.Clone() ?? RuleFilterNode.NewGroup();
+            Hidden.Clear();
+            foreach (var k in set.HiddenTypes ?? new List<string>()) Hidden.Add(k);
+            UpdateFilterSummaries();
+            if (!_viewScope) _scopeBox.SelectedIndex = 1;      // sets are about the view; this also re-collects
+            else OwnershipUiEvent.Run(Collect);
+            UpdateSetNote();
+        }
+
+        private void WriteIntoSet(RelationshipSet set)
+        {
+            set.ShowFilter = ShowFilter.Clone();
+            set.FromFilter = FromFilter.Clone();
+            set.ToFilter = ToFilter.Clone();
+            set.HiddenTypes = Hidden.OrderBy(k => k).ToList();
+            RelationshipSetStore.NotifyChanged();
+            if (set == _set) _setModified = false;
+        }
+
+        private void SaveSet()
+        {
+            if (_set == null || _set.IsPublished) { SaveSetAs(); return; }
+            WriteIntoSet(_set);
+            FillSets();
+        }
+
+        private string AskName(string title, string initial) =>
+            TextPrompt.Ask(new System.Windows.Interop.WindowInteropHelper(this).Handle, title, "Name of the set:", initial)?.Trim();
+
+        private void SaveSetAs()
+        {
+            string name = AskName("New relationship set", _set != null ? _set.Name + " (copy)" : "Relationship set");
+            if (string.IsNullOrEmpty(name)) return;
+            var set = new RelationshipSet { Name = name, Enabled = true };
+            RelationshipSetStore.Sets.Add(set);
+            _set = set;
+            WriteIntoSet(set);
+            FillSets();
+            SetEditStatus($"\"{name}\" saved and drawn in every view; use More ▾ > Views… to choose views.", false);
+        }
+
+        private void ShowSetMenu()
+        {
+            var menu = new ContextMenu { PlacementTarget = _setMore, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            MenuItem Item(string text, Action act, bool enabled = true, string tip = null)
+            {
+                var m = new MenuItem { Header = text, IsEnabled = enabled, ToolTip = tip };
+                m.Click += (s, e) => act();
+                menu.Items.Add(m);
+                return m;
+            }
+            bool own = _set != null && !_set.IsPublished;
+            bool pub = _set != null && _set.IsPublished;
+            Item("Save as new…", SaveSetAs);
+            Item("Rename…", RenameSet, own);
+            Item("Views…", EditSetViews, own, "Which views the set is drawn in");
+            Item("Delete", DeleteSet, own);
+            menu.Items.Add(new Separator());
+            Item(RelationshipSetStore.PublishedCopiesOf(_set).Count > 0 ? "Update published…" : "Publish…", PublishSet, own,
+                 "Share it with everyone opening this model, its project or every model on the server");
+            Item("Edit a copy", CopySet, pub, "A private copy you can change; publishing it again replaces the published one");
+            Item("Unpublish", UnpublishSet, pub);
+            menu.Items.Add(new Separator());
+            Item("Reload from the server", RelationshipSetStore.Refresh);
+            menu.IsOpen = true;
+        }
+
+        private void RenameSet()
+        {
+            if (_set == null || _set.IsPublished) return;
+            string name = AskName("Rename relationship set", _set.Name);
+            if (string.IsNullOrEmpty(name) || name == _set.Name) return;
+            _set.Name = name;
+            RelationshipSetStore.NotifyChanged();
+            FillSets();
+        }
+
+        private void DeleteSet()
+        {
+            if (_set == null || _set.IsPublished) return;
+            if (MessageBox.Show(this, $"Delete \"{_set.Name}\"?" + (RelationshipSetStore.PublishedCopiesOf(_set).Count > 0 ? "\n\nIts published copies stay until unpublished." : ""),
+                                "Perseus — Graph", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            RelationshipSetStore.Remove(_set);
+            _set = null;
+            _setModified = false;
+            FillSets();
+        }
+
+        private void CopySet()
+        {
+            if (_set == null || !_set.IsPublished) return;
+            var copy = RelationshipSetStore.CopyToPrivate(_set);
+            _set = copy;
+            _setModified = false;
+            FillSets();
+        }
+
+        // Views come from the model (API context), then the dialog opens outside it.
+        private void EditSetViews()
+        {
+            var set = _set;
+            if (set == null || set.IsPublished) return;
+            OwnershipUiEvent.Run(app =>
+            {
+                List<markers.MarkerEngine.ViewItem> views;
+                markers.MarkerEngine.ViewItem active = null;
+                try
+                {
+                    var doc = app.ActiveUIDocument?.Document;
+                    views = markers.MarkerEngine.ModelViews(doc);
+                    var av = app.ActiveUIDocument?.ActiveView;
+                    if (av != null)
+                        active = views.FirstOrDefault(v => v.UniqueId == av.UniqueId)
+                                 ?? new markers.MarkerEngine.ViewItem { UniqueId = av.UniqueId, Name = av.Name, Kind = av.ViewType.ToString() };
+                }
+                catch (Exception ex) { Log.Info($"[Graph] views: {ex.Message}"); views = new List<markers.MarkerEngine.ViewItem>(); }
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (Instance != this) return;
+                    if (!SetViewsDialog.Edit(this, set.Name, views, active, set, out var picked, out string regex)) return;
+                    set.Views = picked;
+                    set.ViewRegex = regex;
+                    RelationshipSetStore.NotifyChanged();
+                    FillSets();
+                }));
+            });
+        }
+
+        private void PublishSet()
+        {
+            if (_set == null || _set.IsPublished || _setBusy) return;
+            if (_setModified) WriteIntoSet(_set);
+            string source = RelationshipSetStore.ActiveSource;
+            var copies = RelationshipSetStore.PublishedCopiesOf(_set);
+            string scope = MarkerPublishDialog.Ask(this, _set.Name, source.Length > 0, copies.Select(c => c.Published.Scope).ToList(), "relationship set");
+            if (scope == null) return;
+            var set = _set;
+            RunSetServerAction($"Publishing \"{set.Name}\"…", status => RelationshipSetStore.Publish(set, scope, source, status), $"Published \"{set.Name}\".");
+        }
+
+        private void UnpublishSet()
+        {
+            if (_set == null || !_set.IsPublished || _setBusy) return;
+            if (MessageBox.Show(this, $"Unpublish \"{_set.Name}\"? Other users will no longer see it.", "Perseus — Graph",
+                                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            var set = _set;
+            string source = RelationshipSetStore.ActiveSource;
+            RunSetServerAction($"Unpublishing \"{set.Name}\"…", status => RelationshipSetStore.Unpublish(set, source, status), $"Unpublished \"{set.Name}\".");
+        }
+
+        // Publish / unpublish on the thread pool (it may wait for browser authorisation); progress in the edit status line.
+        private void RunSetServerAction(string starting, Func<Action<string, bool>, string> action, string done)
+        {
+            _setBusy = true;
+            UpdateSetNote();
+            SetEditStatus(starting, false);
+            Action<string, bool> status = (text, isError) => Dispatcher.BeginInvoke(new Action(() => SetEditStatus(text, isError)));
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                string error;
+                try { error = action(status); }
+                catch (Exception ex) { error = ex.Message; }
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _setBusy = false;
+                    UpdateSetNote();
+                    SetEditStatus(error ?? done, error != null);
+                    if (error != null) MessageBox.Show(this, error, "Perseus — Graph", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }));
+            });
+        }
+
+        private static T Docked<T>(T e, Dock d) where T : UIElement
+        {
+            DockPanel.SetDock(e, d);
+            return e;
         }
 
         private void TogglePin()

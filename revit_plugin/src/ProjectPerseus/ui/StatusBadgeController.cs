@@ -27,7 +27,7 @@ namespace ProjectPerseus.ui
 
         private static StatusBadge _ownership, _violations, _markers;
 
-        // Parameter markers on / off (MarkerSetStore.ShowMarkers): open eye in purple, closed eye in grey.
+        // Perseus overlays on / off (config/OverlayVisibility: markers, arrows, highlights): open eye in purple, closed eye in grey.
         private static readonly Color MarkersOnFill   = Color.FromRgb(0x7B, 0x4F, 0xD6);
         private static readonly Color MarkersOnHover  = Color.FromRgb(0x65, 0x3D, 0xB8);
         private static readonly Color MarkersOffFill  = Color.FromRgb(0x8A, 0x93, 0xA3);
@@ -152,9 +152,11 @@ namespace ProjectPerseus.ui
             _ownership = _violations = _markers = null;
         }
 
+        // The eye: every Perseus overlay (config/OverlayVisibility). DirectContext3D drawings need a view refresh.
         private static void ToggleMarkers()
         {
-            markers.MarkerSetStore.ShowMarkers = !markers.MarkerSetStore.ShowMarkers;
+            config.OverlayVisibility.Visible = !config.OverlayVisibility.Visible;
+            queue.OwnershipUiEvent.Run(a => { try { a.ActiveUIDocument?.RefreshActiveView(); } catch { /* no view */ } });
             Place();
         }
 
@@ -187,7 +189,7 @@ namespace ProjectPerseus.ui
                 bool docShown = _activeDocKey != null;
                 bool showOwnership = revitShown && docShown && _ownershipWanted;
                 bool showViolations = revitShown && docShown && _violationCount > 0 && _violationDocKey == _activeDocKey;
-                bool showMarkers = revitShown && docShown && _markers != null && markers.MarkerSetStore.AnyEnabled;
+                bool showMarkers = revitShown && docShown && _markers != null && config.OverlayVisibility.AnyToShow;
 
                 if (!showOwnership && _ownership.IsVisible) _ownership.Hide();
                 if (!showViolations && _violations.IsVisible) _violations.Hide();
@@ -229,10 +231,11 @@ namespace ProjectPerseus.ui
                 }
                 if (showMarkers)
                 {
-                    bool on = markers.MarkerSetStore.ShowMarkers;
+                    bool on = config.OverlayVisibility.Visible;
                     _markers.SetColors(on ? MarkersOnFill : MarkersOffFill, on ? MarkersOnHover : MarkersOffHover);
                     _markers.SetIcon(on ? EyeOpen : EyeClosed,
-                        on ? "Parameter markers are shown.\nClick to hide them." : "Parameter markers are hidden.\nClick to show them.");
+                        on ? "Perseus overlays are shown (markers, relationship arrows, link changes, violations).\nClick to hide them all."
+                           : "Perseus overlays are hidden.\nClick to show them.");
                     PlaceBadge(_markers, right, bar);
                 }
             }

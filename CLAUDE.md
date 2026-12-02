@@ -146,10 +146,13 @@ ProjectPerseus/
 │   └── BatchProcessor.cs         In ProjectPerseus.queue namespace (folder/ns mismatch).
 ├── config/                       NEW (P4).
 │   ├── Config.cs                 Namespace ProjectPerseus.config.
-│   └── FeatureSwitches.cs        NEW (2026-11-25). Test switch: %AppData%\ProjectPerseus\disabled_features.txt lists subsystems not to
+│   ├── FeatureSwitches.cs        NEW (2026-11-25). Test switch: %AppData%\ProjectPerseus\disabled_features.txt lists subsystems not to
 │                                 start (violations, ids, highlights, ownership, markers, federator, keyschedules); checked in Plugin.OnStartup
 │                                 and SyncOrchestrator (Subscribe / DocumentOpened / sync). For bisecting crashes; no file = all on.
 │                                 Parts: violations.changed / .failures / .links (ViolationDetector), .cache, .poller; a parent covers its parts.
+│   └── OverlayVisibility.cs      NEW (2026-12-02). The status-bar eye = one switch for every Perseus overlay: markers, violation highlights /
+│                                 symbols, ChangeHighlightServer (Link Changes, Link Sync, Graph arrows + sets). Stored in MarkerSetStore.ShowMarkers;
+│                                 AnyToShow decides whether the eye is shown.
 ├── logging/                      NEW (P7, 2026-05-30). Single logging front door.
 │   ├── Log.cs                    Static Log.Info/Warn/Error/Exception/InitSession. Info is
 │                                 file only; Warn/Error/Exception also write to Sentry +
@@ -238,6 +241,13 @@ ProjectPerseus/
 │   ├── GraphIndex.cs             Per open model: authored edges from BOTH stores (Misplaced = not in the type's store), forward / inverse
 │   │                             maps, status ok / stale / broken / cardinality; rebuilt on next use after DocumentChanged / sync / reload
 │   │                             (GraphController). Template lookups: TypeNamed, IsSingle, Ends.
+│   ├── RelationshipSetStore.cs   NEW (2026-12-02). Relationship Viewer sets (models/RelationshipSet) kept like marker sets (follows
+│   │                             markers/MarkerSetStore): private library %AppData%\ProjectPerseus\relationship_sets.json + server
+│   │                             (django-perseus marker_sets.py kind 'graph', api/graph-sets/...), published per model / project / server
+│   │                             (read only, Enabled per user in Prefs), Publish / Unpublish via PairingSession, CopyToPrivate.
+│   ├── RelationshipSetEngine.cs  NEW (2026-12-02). Draws enabled sets in the views they show in (with the panel closed too): Idling,
+│   │                             dirty on ViewActivated / model change (GraphController) / store change; CollectView with the set's Show
+│   │                             filter, Shown() = hidden types + From / To filters; layer "graphsets". Gap scales with evaluation time.
 │   ├── EdgeEditor.cs             The only write path: Connect (From / To filters, no self, cardinality: single-from replaces, single-to
 │   │                             refuses), Disconnect, MoveToConfiguredStore; Apply = parameters first, one transaction ("Perseus: Edit
 │   │                             relationships"), index invalidated, both ends -> IdAutoAssignController.QueueChanged.
@@ -459,6 +469,8 @@ ProjectPerseus/
 │   ├── SettingsForm.Designer.cs  Partial; namespace matches SettingsForm.cs.
 │   ├── SettingsForm.resx         Embedded resource; DependentUpon resolves manifest name via
 │                                 typeof(SettingsForm).FullName, so path change is safe.
+│   ├── SetViewsDialog.cs         NEW (2026-12-02). Views a relationship set is drawn in: tick views (MarkerEngine.ModelViews), active view,
+│   │                             view name pattern; summary. No Revit API.
 │   ├── ParameterNamingWindow.cs  NEW (2026-11-23). Modal code-only WPF editor of the naming convention (This model / Project /
 │   │                             Server-wide; GET / PUT api/source/<guid>/parameter-naming/?layer=, adopt server-wide = POST &action=adopt)
 │   │                             via auth/PairingSession (Put / Post). "Rename parameters…" closes with RenameRequested. No Revit API.
@@ -482,6 +494,9 @@ ProjectPerseus/
 │   │                             Editing (stage 3): Connect ▾ (type, then PickObject of the target with the type's To filter; every
 │   │                             selected element passing From is connected), Re-point…, Remove, Move (misplaced edges); row status
 │   │                             (missing / renamed / too many) + store in the tooltip; all via graph/EdgeEditor in OwnershipUiEvent.
+│   │                             Sets column (2026-12-02): MY SETS + published per scope, tick = draw in its views (RelationshipSetEngine),
+│   │                             select = load filters + hidden types (Active view scope), New / Save / More ▾ (Save as new, Rename, Views…,
+│   │                             Delete, Publish… (ui/MarkerPublishDialog, noun), Edit a copy, Unpublish, Reload).
 │   ├── CollectionsWindow.cs      NEW (2026-11-24). Modeless code-only WPF "Collections" (REFERENCE_COLLECTIONS_PLAN.md stage 4): collection
 │   │                             picker, owners (placed count, stale / broken badge), Members tab (slots: add from allowed targets / Pick in
 │   │                             model, empty slot, duplicate, move, remove, clear, replace, Fix stale), Instance overrides tab (follows Revit
@@ -853,6 +868,8 @@ ProjectPerseus/
 │   ├── AlertDto.cs               NEW. DTO for pending Revit alert response (id, title, body).
 │   ├── CollectionsDto.cs         NEW (2026-11-24). Reference collections of a model (CollectionDto: owner, storage, members / override
 │   │                             parameter base + resolved names, targets, overridable fields).
+│   ├── RelationshipSet.cs        NEW (2026-12-02). Saved Relationship Viewer set: Show / From / To rule filters, HiddenTypes, Views +
+│   │                             ViewRegex (ShowsIn, ViewsSummary), Enabled, PublishedId / Published (MarkerSet.PublishedInfo), Key.
 │   ├── RuleFilterNode.cs         NEW (2026-12-01). Compound filter tree node (group: Mode + Children; rule: Field, Parameter, Op, Value,
 │   │                             Enabled), JSON names = django-perseus (edge types' from / to filters). Evaluated by util/RuleFilter.
 │   ├── GraphEdgeType.cs          NEW (2026-12-01). Edge type (derived / authored / collection) + EdgeTypesDto; JSON = graph_edge_types.py.

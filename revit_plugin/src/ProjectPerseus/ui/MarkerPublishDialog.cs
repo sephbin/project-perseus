@@ -6,23 +6,23 @@ using System.Windows.Media;
 namespace ProjectPerseus.ui
 {
     /// <summary>
-    /// Asks where to publish a parameter marker set: this model, every model in its project, or every model on the
-    /// server (markers/MarkerSetStore.Publish). Scopes the set is already published to say "update".
+    /// Asks where to publish a parameter marker set (or a Relationship Viewer set, graph/RelationshipSetStore): this
+    /// model, every model in its project, or every model on the server. Scopes the set is already published to say "update".
     /// </summary>
     internal class MarkerPublishDialog : Window
     {
         private string _scope;
 
         /// <summary>The chosen scope ("source" / "project" / "server"), or null when cancelled.</summary>
-        internal static string Ask(Window owner, string setName, bool hasModel, List<string> publishedScopes)
+        internal static string Ask(Window owner, string setName, bool hasModel, List<string> publishedScopes, string noun = "marker set")
         {
-            var dlg = new MarkerPublishDialog(setName, hasModel, publishedScopes ?? new List<string>()) { Owner = owner };
+            var dlg = new MarkerPublishDialog(setName, hasModel, publishedScopes ?? new List<string>(), noun) { Owner = owner };
             return dlg.ShowDialog() == true ? dlg._scope : null;
         }
 
-        private MarkerPublishDialog(string setName, bool hasModel, List<string> published)
+        private MarkerPublishDialog(string setName, bool hasModel, List<string> published, string noun)
         {
-            Title = "Publish marker set";
+            Title = "Publish " + noun;
             SizeToContent = SizeToContent.WidthAndHeight;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;

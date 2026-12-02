@@ -23,6 +23,14 @@ namespace ProjectPerseus.graph
                                  Func<string, GraphEdgeType> typeOf, ICollection<string> emphasised)
         {
             if (doc == null || result == null || edges == null) { Clear(); return 0; }
+            return ChangeHighlightController.ShowLinks(Layer, doc, Links(result, edges, typeOf, emphasised));
+        }
+
+        /// <summary>The arrows for some edges of a collection (also graph/RelationshipSetEngine's layer).</summary>
+        internal static List<ChangeHighlightServer.Link> Links(GraphCollector.Result result, IEnumerable<GraphEdge> edges,
+                                                               Func<string, GraphEdgeType> typeOf, ICollection<string> emphasised)
+        {
+            if (result == null || edges == null) return new List<ChangeHighlightServer.Link>();
             var drawable = new List<(GraphEdge edge, GraphCollector.Node a, GraphCollector.Node b, GraphEdgeType type)>();
             foreach (var e in edges)
             {
@@ -58,7 +66,7 @@ namespace ProjectPerseus.graph
                     Key = e.Key,
                 });
             }
-            return ChangeHighlightController.ShowLinks(Layer, doc, links);
+            return links;
         }
 
         internal static void Clear() => ChangeHighlightController.ShowLinks(Layer, null, null);

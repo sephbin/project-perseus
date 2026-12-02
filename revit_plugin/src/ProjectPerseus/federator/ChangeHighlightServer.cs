@@ -172,6 +172,9 @@ namespace ProjectPerseus.federator
 
         internal int Count { get { lock (_lock) return _items.Count; } }
 
+        /// <summary>Any highlight or arrow is set (for the status-bar eye).</summary>
+        internal bool HasContent { get { lock (_lock) return _items.Count > 0 || _links.Count > 0; } }
+
         // ── IExternalServer ──
         public Guid GetServerId() => ServerId;
         public ExternalServiceId GetServiceId() => ExternalServices.BuiltInExternalServices.DirectContext3DService;
@@ -187,7 +190,7 @@ namespace ProjectPerseus.federator
         {
             try
             {
-                if (!Enabled || view == null) return false;
+                if (!Enabled || view == null || !config.OverlayVisibility.Visible) return false;   // status-bar eye
                 Document doc;
                 lock (_lock) { if (_items.Count == 0 && _links.Count == 0) return false; doc = _doc; }
                 if (doc == null || !doc.IsValidObject || !view.Document.Equals(doc)) return false;

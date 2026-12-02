@@ -152,7 +152,11 @@ namespace ProjectPerseus.ui
                 Content = "Show markers", IsChecked = MarkerSetStore.ShowMarkers, FontWeight = FontWeights.SemiBold,
                 ToolTip = "Master switch for all marker sets (also the eye in Revit's status bar).",
             };
-            _showMarkers.Click += (s, e) => MarkerSetStore.ShowMarkers = _showMarkers.IsChecked == true;
+            _showMarkers.Click += (s, e) =>
+            {
+                config.OverlayVisibility.Visible = _showMarkers.IsChecked == true;
+                OwnershipUiEvent.Run(a => { try { a.ActiveUIDocument?.RefreshActiveView(); } catch { /* no view */ } });
+            };
             toggles.Children.Add(_showMarkers);
             DockPanel.SetDock(toggles, Dock.Top);
             left.Children.Add(toggles);

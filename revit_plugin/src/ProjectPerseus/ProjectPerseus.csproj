@@ -319,6 +319,10 @@
     <Compile Include="graph\ParameterEdgeStore.cs" />
     <Compile Include="graph\GraphIndex.cs" />
     <Compile Include="graph\EdgeEditor.cs" />
+    <Compile Include="models\RelationshipSet.cs" />
+    <Compile Include="graph\RelationshipSetStore.cs" />
+    <Compile Include="graph\RelationshipSetEngine.cs" />
+    <Compile Include="ui\SetViewsDialog.cs" />
     <Compile Include="models\GraphEdge.cs" />
     <Compile Include="models\GraphEdgeType.cs" />
     <Compile Include="ui\GraphWindow.cs" />
@@ -438,6 +442,7 @@
     <Compile Include="revit\DocumentSettle.cs" />
     <Compile Include="revit\ElementNames.cs" />
     <Compile Include="config\FeatureSwitches.cs" />
+    <Compile Include="config\OverlayVisibility.cs" />
     <Compile Include="revit\RevitExtensions.cs" />
     <Compile Include="revit\RevitFacade.cs" />
     <Compile Include="revit\StorageType.cs" />

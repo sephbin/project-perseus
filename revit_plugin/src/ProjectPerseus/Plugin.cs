@@ -47,7 +47,7 @@ namespace ProjectPerseus
             if (!config.FeatureSwitches.IsOff("ownership")) Step("ownership", () => ownership.OwnershipTracker.Subscribe(application));
             if (!config.FeatureSwitches.IsOff("markers")) Step("markers", () => { markers.MarkerSetStore.Initialize(); markers.MarkerEngine.Subscribe(application); });
             if (!config.FeatureSwitches.IsOff("federator")) Step("federator", () => federator.FederatorController.Subscribe(application));
-            if (!config.FeatureSwitches.IsOff("graph")) Step("graph", () => graph.GraphController.Subscribe(application));
+            if (!config.FeatureSwitches.IsOff("graph")) Step("graph", () => { graph.GraphController.Subscribe(application); graph.RelationshipSetStore.Initialize(); graph.RelationshipSetEngine.Subscribe(application); });
             Step("ribbon", () => AddRibbonPanel(application));
             Step("icons", () => ThemeIconManager.Initialize(application));
             Log.Info($"[Startup] Perseus OnStartup {clock.ElapsedMilliseconds} ms (ms per step: {string.Join(", ", steps)})");
@@ -103,7 +103,7 @@ namespace ProjectPerseus
             ownership.OwnershipTracker.Unsubscribe(application);
             markers.MarkerEngine.Unsubscribe(application);
             federator.FederatorController.Unsubscribe(application);
-            if (!config.FeatureSwitches.IsOff("graph")) graph.GraphController.Unsubscribe(application);
+            if (!config.FeatureSwitches.IsOff("graph")) { graph.GraphController.Unsubscribe(application); graph.RelationshipSetEngine.Unsubscribe(application); }
             ThemeIconManager.Shutdown(application);
             return Result.Succeeded;
         }

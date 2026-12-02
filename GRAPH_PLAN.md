@@ -311,6 +311,17 @@ dashes, discs). This is also the first step of CLAUDE.md §6.4 P8 (shared scene 
   Types, icon `edge_types`), filter suggestions from `ElementFacts.ModelSample` (per-category sample of the model).
 - Authored types show in the Relationship Viewer legend (no edges can exist until stage 3).
 
+### Relationship sets + eye (2026-12-02, user request)
+
+- Saved filters as sets, "like parameter marker sets": `models/RelationshipSet` (Show / From / To filters, hidden types,
+  views + view name pattern), `graph/RelationshipSetStore` (private library on this computer + server, published to the
+  model / project / server, read only, Edit a copy / Unpublish), server = django-perseus marker set tables with
+  `kind = 'graph'` (migration 0075, `api/[source/<guid>/]graph-sets/...`).
+- Switched-on sets are drawn in their views by `graph/RelationshipSetEngine` (layer `graphsets`), panel open or not;
+  views picked with `ui/SetViewsDialog`. Panel: Sets column (load / save / publish).
+- The status-bar eye (`config/OverlayVisibility`) now shows / hides every Perseus overlay: markers, violation
+  highlights and symbols, Link Changes / Link Sync highlights, Relationship Viewer arrows and relationship sets.
+
 ### Stage 3 as built (2026-12-01)
 
 - Plugin data: `graph/EdgeLog` (schema `PerseusGraphEdgeEvents`, one DataStorage per edit, `models/GraphEdgeEvent`:

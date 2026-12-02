@@ -26,7 +26,7 @@ namespace ProjectPerseus.queue
         {
             try
             {
-                bool violations = ViolationHighlightController.IsEnabled
+                bool violations = ViolationHighlightController.IsEnabled && config.OverlayVisibility.Visible
                     && ViolationHighlightServer.Instance.CurrentMode == ViolationDisplayMode.Symbol;
                 var markerHits = MarkerEngine.GetHitsSnapshot();
                 if (!violations && markerHits.Count == 0)
