@@ -44,6 +44,20 @@ namespace ProjectPerseus.ids
         private static readonly HashSet<Document> _projectChanged = new HashSet<Document>();
         private static readonly HashSet<Document> _projectChangedParked = new HashSet<Document>();
 
+        // Ceiling on one document's queued edits (_pending). Normal edits are drained at the next event; this only
+        // fills when the ID index can't finish, so beyond it the queue is dropped (Audit catches those elements up).
+        private const int MaxPendingPerDoc = 50000;
+        // "wait for the ID index" logged at most this often per model (it fired on every transaction).
+        private static readonly TimeSpan WaitLogInterval = TimeSpan.FromSeconds(30);
+        private static readonly Dictionary<string, DateTime> _waitLoggedAt = new Dictionary<string, DateTime>();
+
+        /// <summary>
+        /// True when the model's rules have at least one enabled rule. IdIndexMaintainer builds no index without one,
+        /// so edits queued for such a model could never be processed: they are not queued (2026-12-04: a model with
+        /// "0 active rules" re-queued every edit forever, 1586 and climbing).
+        /// </summary>
+        private static bool HasEnabledRules(IdRulesDto rules) => rules?.Rules != null && rules.Rules.Any(r => r.Enabled);
+
         internal static void Subscribe(UIControlledApplication application, string baseUrl)
         {
             _baseUrl = baseUrl;
@@ -239,14 +253,18 @@ namespace ProjectPerseus.ids
             var ids = added.Concat(modified).ToList();
             if (ids.Count == 0) return;
 
+            // IdRulesCache.HasAny is true when ANY open model has rules: check this model's own (no rules cached or
+            // none enabled = ProcessPending would drop / never process them, so don't queue).
+            string docGuid = ModelGuidStorage.TryGet(doc);
+            var rules = docGuid == null ? null : IdRulesCache.Get(docGuid);
+            if (!HasEnabledRules(rules)) return;
+
             // Value rules: elements copying from what changed (memory lookup in the index; no model scan here).
             HashSet<long> deps = null;
             bool project = false;
             try
             {
-                string docGuid = ModelGuidStorage.TryGet(doc);
-                var rules = docGuid == null ? null : IdRulesCache.Get(docGuid);
-                if (rules != null && rules.Rules.Any(r => r.Enabled && r.IsValue))
+                if (rules.Rules.Any(r => r.Enabled && r.IsValue))
                 {
                     deps = IdAssigner.Dependents(docGuid, rules, modified);
                     deps.ExceptWith(ids);
@@ -261,6 +279,15 @@ namespace ProjectPerseus.ids
                 foreach (var id in ids) set.Add(id);
                 if (!_fresh.TryGetValue(doc, out var fset)) _fresh[doc] = fset = new HashSet<long>();
                 foreach (var id in added) fset.Add(id);
+                if (set.Count > MaxPendingPerDoc)
+                {
+                    Log.Warn($"[IdAutoAssign] {set.Count} queued element(s) in {doc.Title} still waiting for the ID index; " +
+                             "queue dropped (run Audit to catch them up).");
+                    set.Clear();
+                    fset.Clear();
+                    foreach (var id in ids) set.Add(id); // keep only this edit
+                    foreach (var id in added) fset.Add(id);
+                }
                 if (deps != null && deps.Count > 0)
                 {
                     if (!_dependents.TryGetValue(doc, out var dset)) _dependents[doc] = dset = new HashSet<long>();
@@ -306,10 +333,20 @@ namespace ProjectPerseus.ids
                         Log.Info($"[IdAutoAssign] skipped {kv.Value.Count} element(s): no ID rules cached for {docGuid}.");
                         continue;
                     }
+                    if (!HasEnabledRules(rules))
+                    {
+                        // No index is ever built for a model without enabled rules: dropping, not re-queueing (it used
+                        // to come straight back here on every transaction).
+                        lock (_lock) { _waitingForIndex.Remove(doc); _dependents.Remove(doc); _projectChanged.Remove(doc); }
+                        Log.Info($"[IdAutoAssign] skipped {kv.Value.Count} element(s): no enabled Auto Parameters rules for {docGuid}.");
+                        continue;
+                    }
                     if (!IdAssigner.IsIndexReady(docGuid, rules))
                     {
                         // A full scan here would freeze the edit for seconds on a big model; the index is being built
                         // at idle and IndexReady() raises this event again when it is done.
+                        int waiting;
+                        bool logNow;
                         lock (_lock)
                         {
                             if (!_pending.TryGetValue(doc, out var set)) _pending[doc] = set = new HashSet<long>();
@@ -320,8 +357,12 @@ namespace ProjectPerseus.ids
                                 fset.UnionWith(f);
                             }
                             _waitingForIndex.Add(doc);
+                            waiting = set.Count;
+                            DateTime now = DateTime.UtcNow;
+                            logNow = !_waitLoggedAt.TryGetValue(docGuid, out var last) || now - last >= WaitLogInterval;
+                            if (logNow) _waitLoggedAt[docGuid] = now;
                         }
-                        Log.Info($"[IdAutoAssign] {kv.Value.Count} element(s) wait for the ID index to finish building.");
+                        if (logNow) Log.Info($"[IdAutoAssign] {waiting} element(s) wait for the ID index to finish building.");
                         continue;
                     }
                     Log.Info($"[IdAutoAssign] processing {kv.Value.Count} element(s).");

@@ -28,11 +28,14 @@ namespace ProjectPerseus.ui
     //
     // Navigation: marker positions are recomputed by Revit only every ~200 ms, so while the user pans
     // or zooms they would lag behind the model. Instead the markers are hidden as soon as navigation
-    // starts and faded back in once a frame computed on the settled view arrives. Two signals:
-    //   - a low-level mouse hook (installed only while markers exist) sees middle-button drags and
-    //     wheel zooms over the viewport the instant they happen;
-    //   - Revit reports SetViewMoving() when the zoom corners changed between ticks (ViewCube,
-    //     navigation bar, keyboard, view switch... anything the hook can't see).
+    // starts and faded back in once a frame computed on the settled view arrives. Signals:
+    //   - the 150 ms tick polls the middle button (GetAsyncKeyState) and sees middle-drag pans over the viewport;
+    //   - Revit reports SetViewMoving() when the zoom corners changed between ticks (wheel zoom, ViewCube,
+    //     navigation bar, keyboard, view switch...);
+    //   - the tick sees the Revit window itself being moved / resized (client rect changed since the last tick):
+    //     markers hidden and no viewport walk, layout or legend work until the rect is stable again.
+    // There is deliberately NO mouse hook: a system-wide WH_MOUSE_LL hook made every mouse event on the desktop
+    // wait for this thread (2026-12-04, dragging Revit stalled on a user's machine).
     internal sealed class ViolationOverlay : Window
     {
         // A marker frame must be computed at least this long after the last navigation input
@@ -71,19 +74,32 @@ namespace ProjectPerseus.ui
 
         // Viewport sub-rect within the overlay canvas (WPF units).  Updated each SyncPosition tick.
         private double _vpLeft, _vpTop, _vpWidth, _vpHeight;
-        // Same viewport in physical screen pixels, for the mouse hook's hit test.
+        // Same viewport in physical screen pixels, for the middle-button hit test.
         private NativeMethods.RECT _vpScreen;
-        private volatile bool _revitForeground;
+        private bool   _revitForeground;
         private bool   _inModelView;      // last SyncPosition found a model view under the overlay centre
-        private string _lastClassChain;   // for logging changes only
+        private string _lastClassChain;   // logged chain (logged only once a chain has been stable ChainStableMs)
+        private string _pendingChain;     // last walked chain, and since when it has been the same
+        private int    _pendingChainSince;
+        private const int ChainStableMs = 1000;
+
+        // Revit client rect (screen px) on the previous tick: a change = the Revit window is being moved / resized.
+        private bool _haveClient;
+        private int  _clientX, _clientY, _clientW, _clientH;
+
+        // Cached viewport walk (FindViewportScreenRect): reused while the client rect and the found view window's
+        // rect are unchanged, at most ViewportMaxAgeMs; dropped on a view change (OnViewMoving).
+        private const int ViewportMaxAgeMs = 1000;
+        private bool   _vpCached;
+        private IntPtr _vpHwnd;
+        private NativeMethods.RECT _vpCachedRect;
+        private bool   _vpCachedModelView;
+        private int    _vpCachedAt;
 
         // Navigation suppression state (all touched on this window's dispatcher thread only).
         private bool _suppressed;
         private bool _middleDown;
         private int  _lastNavTicks;
-
-        private IntPtr _mouseHook = IntPtr.Zero;
-        private NativeMethods.LowLevelMouseProc _mouseProc; // field keeps the delegate alive while hooked
 
         private readonly TextBlock       _statusText;
         private readonly Border          _blockingLabel;
@@ -160,7 +176,7 @@ namespace ProjectPerseus.ui
                 // Unhandled exceptions on a WPF dispatcher thread bring Revit down; keep the overlay's failures here.
                 try
                 {
-                    CheckMiddleButtonReleased();
+                    PollMiddleButton();
                     SyncPosition();
                 }
                 catch (Exception ex) { ProjectPerseus.logging.Log.Warn($"[ViolationOverlay] position sync failed: {ex.Message}"); }
@@ -169,7 +185,6 @@ namespace ProjectPerseus.ui
             SourceInitialized += OnSourceInitialized;
             Closed += (s, e) =>
             {
-                UninstallMouseHook();
                 try { _legendWindow.Close(); } catch { /* closing */ }
             };
         }
@@ -229,7 +244,11 @@ namespace ProjectPerseus.ui
             ManageTimer();
         }
 
-        internal void OnViewMoving() => BeginNavigation();
+        internal void OnViewMoving()
+        {
+            _vpCached = false; // a view switch can change the view window under the overlay
+            BeginNavigation();
+        }
 
         // ── Navigation suppression ──
 
@@ -259,78 +278,29 @@ namespace ProjectPerseus.ui
             _markerCanvas.BeginAnimation(OpacityProperty, fade);
         }
 
-        // Safety net in case the hook missed WM_MBUTTONUP (e.g. released over another window).
-        private void CheckMiddleButtonReleased()
+        // Middle-drag pan, polled on the tick (no mouse hook, see the class comment). Press edge over the viewport
+        // while Revit has focus = navigation starts; release edge = the settle delay starts.
+        private void PollMiddleButton()
         {
-            if (!_middleDown) return;
-            if ((NativeMethods.GetAsyncKeyState(NativeMethods.VK_MBUTTON) & 0x8000) != 0) return;
-            _middleDown   = false;
-            _lastNavTicks = Environment.TickCount;
-        }
-
-        private void InstallMouseHook()
-        {
-            if (_mouseHook != IntPtr.Zero) return;
-            try
+            if (!_hasMarkers) { _middleDown = false; return; }
+            bool down = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MBUTTON) & 0x8000) != 0;
+            if (down && !_middleDown)
             {
-                if (_mouseProc == null) _mouseProc = MouseHookCallback;
-                IntPtr hMod;
-                using (var module = Process.GetCurrentProcess().MainModule)
-                    hMod = NativeMethods.GetModuleHandle(module.ModuleName);
-                _mouseHook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _mouseProc, hMod, 0);
-                if (_mouseHook == IntPtr.Zero)
-                    ProjectPerseus.logging.Log.Warn(
-                        $"[ViolationOverlay] mouse hook not installed (Win32 error {Marshal.GetLastWin32Error()}); " +
-                        "markers will hide on view change only.");
-            }
-            catch (Exception ex)
-            {
-                _mouseHook = IntPtr.Zero;
-                ProjectPerseus.logging.Log.Warn($"[ViolationOverlay] mouse hook install failed: {ex.Message}");
-            }
-        }
-
-        private void UninstallMouseHook()
-        {
-            if (_mouseHook == IntPtr.Zero) return;
-            try { NativeMethods.UnhookWindowsHookEx(_mouseHook); } catch { }
-            _mouseHook  = IntPtr.Zero;
-            _middleDown = false;
-        }
-
-        // Runs on this window's thread for every mouse event system-wide while installed: keep it tiny,
-        // never throw, and always pass the event on. Windows silently removes slow LL hooks.
-        private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
-        {
-            try
-            {
-                if (nCode >= 0 && _revitForeground)
+                if (_revitForeground && NativeMethods.GetCursorPos(out var p) && InViewport(p.X, p.Y))
                 {
-                    int msg = wParam.ToInt32();
-                    if (msg == NativeMethods.WM_MBUTTONUP)
-                    {
-                        if (_middleDown)
-                        {
-                            _middleDown   = false;
-                            _lastNavTicks = Environment.TickCount;
-                        }
-                    }
-                    else if (msg == NativeMethods.WM_MBUTTONDOWN
-                          || msg == NativeMethods.WM_MOUSEWHEEL
-                          || msg == NativeMethods.WM_MOUSEHWHEEL)
-                    {
-                        var info = (NativeMethods.MSLLHOOKSTRUCT)Marshal.PtrToStructure(
-                            lParam, typeof(NativeMethods.MSLLHOOKSTRUCT));
-                        if (InViewport(info.pt.X, info.pt.Y))
-                        {
-                            if (msg == NativeMethods.WM_MBUTTONDOWN) _middleDown = true;
-                            BeginNavigation();
-                        }
-                    }
+                    _middleDown = true;
+                    BeginNavigation();
                 }
             }
-            catch { /* never let anything escape a hook */ }
-            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            else if (down && _middleDown)
+            {
+                _lastNavTicks = Environment.TickCount; // still panning
+            }
+            else if (!down && _middleDown)
+            {
+                _middleDown   = false;
+                _lastNavTicks = Environment.TickCount;
+            }
         }
 
         private bool InViewport(int x, int y) =>
@@ -340,8 +310,6 @@ namespace ProjectPerseus.ui
 
         private void ManageTimer()
         {
-            if (_hasMarkers) InstallMouseHook(); else UninstallMouseHook();
-
             if (!_hasBlockingViolations && !_hasMarkers && !_hasLegend)
             {
                 _positionTimer.Stop();
@@ -797,7 +765,7 @@ namespace ProjectPerseus.ui
             }
 
             // Another app in front is fine: the overlay is owned by Revit, so that app covers it like it covers
-            // Revit. Foreground only gates the navigation mouse hook (you only pan/zoom Revit while it has focus).
+            // Revit. Foreground only gates the middle-button poll (you only pan/zoom Revit while it has focus).
             IntPtr fg = NativeMethods.GetForegroundWindow();
             uint fgPid;
             NativeMethods.GetWindowThreadProcessId(fg, out fgPid);
@@ -821,18 +789,28 @@ namespace ProjectPerseus.ui
                 scaleY = mat.M22;
             }
 
-            Left   = pt.X  * scaleX;
-            Top    = pt.Y  * scaleY;
-            Width  = physW * scaleX;
-            Height = physH * scaleY;
+            SetIfChanged(LeftProperty,   pt.X  * scaleX);
+            SetIfChanged(TopProperty,    pt.Y  * scaleY);
+            SetIfChanged(WidthProperty,  physW * scaleX);
+            SetIfChanged(HeightProperty, physH * scaleY);
+
+            // The Revit window is being moved / resized: hide the markers and do nothing else until its rect has
+            // been stable for one tick (then the usual settle path fades them back in, as after a pan).
+            bool moved = _haveClient && (pt.X != _clientX || pt.Y != _clientY || physW != _clientW || physH != _clientH);
+            _haveClient = true;
+            _clientX = pt.X; _clientY = pt.Y; _clientW = physW; _clientH = physH;
+            if (moved)
+            {
+                _vpCached = false;
+                if (_hasMarkers) BeginNavigation();
+                HideLegendWindow();
+                return;
+            }
 
             // Find the actual Revit view viewport within the main window by walking
-            // Win32 child windows from the centre of the client area.
-            int screenCx = pt.X + physW / 2;
-            int screenCy = pt.Y + physH / 2;
+            // Win32 child windows from the centre of the client area (cached while nothing changed).
             bool isModelView;
-            NativeMethods.RECT vp = FindViewportScreenRect(_revitHwnd, screenCx, screenCy,
-                                                            pt.X, pt.Y, physW, physH, out isModelView);
+            NativeMethods.RECT vp = ViewportScreenRect(pt.X, pt.Y, physW, physH, out isModelView);
 
             // Home page / non-view screen: keep the markers hidden. Treated like navigation, so on
             // returning to the view they wait for a fresh frame and fade back in.
@@ -855,6 +833,41 @@ namespace ProjectPerseus.ui
             if (!IsVisible) Show();
         }
 
+        private void SetIfChanged(DependencyProperty dp, double value)
+        {
+            double current = (double)GetValue(dp); // Left / Top start as NaN
+            if (double.IsNaN(current) || Math.Abs(current - value) > 0.01) SetValue(dp, value);
+        }
+
+        // The cached walk while it still holds: same client rect (a change clears the cache above), the found view
+        // window still there with the same rect, and younger than ViewportMaxAgeMs.
+        private NativeMethods.RECT ViewportScreenRect(int left, int top, int w, int h, out bool isModelView)
+        {
+            int now = Environment.TickCount;
+            if (_vpCached && unchecked(now - _vpCachedAt) < ViewportMaxAgeMs)
+            {
+                if (_vpHwnd == IntPtr.Zero)
+                {
+                    isModelView = _vpCachedModelView;
+                    return _vpCachedRect;
+                }
+                if (NativeMethods.IsWindow(_vpHwnd) && NativeMethods.IsWindowVisible(_vpHwnd)
+                    && NativeMethods.GetWindowRect(_vpHwnd, out var r)
+                    && r.Left == _vpCachedRect.Left && r.Top == _vpCachedRect.Top
+                    && r.Right == _vpCachedRect.Right && r.Bottom == _vpCachedRect.Bottom)
+                {
+                    isModelView = _vpCachedModelView;
+                    return _vpCachedRect;
+                }
+            }
+            var vp = FindViewportScreenRect(_revitHwnd, left + w / 2, top + h / 2, left, top, w, h, out isModelView, out _vpHwnd);
+            _vpCached = true;
+            _vpCachedRect = vp;
+            _vpCachedModelView = isModelView;
+            _vpCachedAt = now;
+            return vp;
+        }
+
         // Walk the Win32 child window tree from (screenCx, screenCy) down to the deepest
         // visible child — that's the Revit view render panel.  Falls back to the full main
         // window rect if nothing useful is found.
@@ -862,8 +875,9 @@ namespace ProjectPerseus.ui
         // on versions that use one). The Home page and other full-window screens are neither, so no markers there.
         private NativeMethods.RECT FindViewportScreenRect(
             IntPtr revitHwnd, int screenCx, int screenCy,
-            int fallbackLeft, int fallbackTop, int fallbackW, int fallbackH, out bool isModelView)
+            int fallbackLeft, int fallbackTop, int fallbackW, int fallbackH, out bool isModelView, out IntPtr found)
         {
+            found = IntPtr.Zero;
             IntPtr current = revitHwnd;
             isModelView = false;
             var chain = new System.Text.StringBuilder();
@@ -892,10 +906,17 @@ namespace ProjectPerseus.ui
                 chain.Append(name);
             }
 
-            // Log the window structure whenever it changes, so the logs show what the overlay saw
-            // (e.g. if a Revit version lays out its view windows differently).
+            // Log the window structure when it changes, so the logs show what the overlay saw (e.g. if a Revit
+            // version lays out its view windows differently) - only once it has been stable for ChainStableMs, so a
+            // walk flapping mid-drag can't write hundreds of lines.
             string chainText = chain.ToString();
-            if (chainText != _lastClassChain)
+            int nowTicks = Environment.TickCount;
+            if (chainText != _pendingChain)
+            {
+                _pendingChain = chainText;
+                _pendingChainSince = nowTicks;
+            }
+            else if (chainText != _lastClassChain && unchecked(nowTicks - _pendingChainSince) >= ChainStableMs)
             {
                 _lastClassChain = chainText;
                 ProjectPerseus.logging.Log.Info(
@@ -915,6 +936,7 @@ namespace ProjectPerseus.ui
 
             NativeMethods.RECT rect;
             NativeMethods.GetWindowRect(current, out rect);
+            found = current;
             return rect;
         }
 
@@ -927,14 +949,7 @@ namespace ProjectPerseus.ui
             public const int CWP_SKIPINVISIBLE  = 0x0001;
             public const int CWP_SKIPDISABLED   = 0x0002;
 
-            public const int WH_MOUSE_LL        = 14;
-            public const int WM_MBUTTONDOWN     = 0x0207;
-            public const int WM_MBUTTONUP       = 0x0208;
-            public const int WM_MOUSEWHEEL      = 0x020A;
-            public const int WM_MOUSEHWHEEL     = 0x020E;
             public const int VK_MBUTTON         = 0x04;
-
-            public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
             [DllImport("user32.dll")] public static extern int    GetWindowLong(IntPtr hwnd, int nIndex);
             [DllImport("user32.dll")] public static extern int    SetWindowLong(IntPtr hwnd, int nIndex, int dwNewLong);
@@ -948,27 +963,13 @@ namespace ProjectPerseus.ui
             [DllImport("user32.dll")] public static extern bool   IsWindowVisible(IntPtr hwnd);
             [DllImport("user32.dll")] public static extern uint   GetWindowThreadProcessId(IntPtr hwnd, out uint lpdwProcessId);
             [DllImport("user32.dll")] public static extern short  GetAsyncKeyState(int vKey);
+            [DllImport("user32.dll")] public static extern bool   GetCursorPos(out POINT lpPoint);
+            [DllImport("user32.dll")] public static extern bool   IsWindow(IntPtr hwnd);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)]
             public static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder lpClassName, int nMaxCount);
 
-            [DllImport("user32.dll", SetLastError = true)]
-            public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
-            [DllImport("user32.dll")] public static extern bool   UnhookWindowsHookEx(IntPtr hhk);
-            [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-            [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string lpModuleName);
-
             [StructLayout(LayoutKind.Sequential)] public struct RECT  { public int Left, Top, Right, Bottom; }
             [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
-
-            [StructLayout(LayoutKind.Sequential)]
-            public struct MSLLHOOKSTRUCT
-            {
-                public POINT  pt;
-                public uint   mouseData;
-                public uint   flags;
-                public uint   time;
-                public IntPtr dwExtraInfo;
-            }
         }
     }
 }

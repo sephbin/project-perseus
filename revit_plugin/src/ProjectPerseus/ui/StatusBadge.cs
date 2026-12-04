@@ -74,10 +74,25 @@ namespace ProjectPerseus.ui
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
                 int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
                 SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+                _dpi = null; // the real monitor's DPI is known once the HWND exists
             };
+            DpiChanged += (s, e) => _dpi = e.NewDpi;
         }
 
-        internal IntPtr Handle => new WindowInteropHelper(this).EnsureHandle();
+        private IntPtr _handle;
+        internal IntPtr Handle => _handle != IntPtr.Zero ? _handle : (_handle = new WindowInteropHelper(this).EnsureHandle());
+
+        // The controller calls these several times a second: a WPF ToolTip write and a DPI lookup each time were the
+        // per-tick waste. Tooltip set only when its text changes; DPI cached, refreshed on DpiChanged.
+        private string _tooltip;
+        private DpiScale? _dpi;
+
+        private void SetTooltip(string tooltip)
+        {
+            if (string.Equals(_tooltip, tooltip, StringComparison.Ordinal)) return;
+            _tooltip = tooltip;
+            ToolTip = tooltip;
+        }
 
         internal void SetColors(Color fill, Color hover)
         {
@@ -94,7 +109,7 @@ namespace ProjectPerseus.ui
         /// <summary>Shows a white stroked glyph (14 x 10 px box) instead of text, e.g. the markers eye.</summary>
         internal void SetIcon(Geometry glyph, string tooltip)
         {
-            ToolTip = tooltip;
+            SetTooltip(tooltip);
             if (ReferenceEquals(_iconGeometry, glyph) && _pill.Child == _icon) return;
             _iconGeometry = glyph;
             if (_icon == null)
@@ -114,7 +129,7 @@ namespace ProjectPerseus.ui
         /// <summary>Sets the text and tooltip and resizes the window to fit the text exactly.</summary>
         internal void SetContent(string text, string tooltip)
         {
-            ToolTip = tooltip;
+            SetTooltip(tooltip);
             if (_pill.Child != _text) _pill.Child = _text;
             else if (_text.Text == text && Width > PillHeight) return;
             _text.Text = text;
@@ -126,7 +141,8 @@ namespace ProjectPerseus.ui
         /// <summary>The badge's intended size in physical pixels (what SetWindowPos needs).</summary>
         internal void GetPixelSize(out int width, out int height)
         {
-            var dpi = VisualTreeHelper.GetDpi(this);
+            if (_dpi == null) _dpi = VisualTreeHelper.GetDpi(this);
+            var dpi = _dpi.Value;
             width = (int)Math.Ceiling(Width * dpi.DpiScaleX);
             height = (int)Math.Ceiling(Height * dpi.DpiScaleY);
         }

@@ -397,6 +397,8 @@ ProjectPerseus/
 │   └── IdAutoAssignController.cs Value rules: DocumentChanged also looks up elements copying from the modified ones (index) and
 │                                 Project Information edits; ProcessPending -> RefreshDependents writes those this user owns now,
 │                                 parks the rest for the pre-sync fill. QueueFromSync parks dependents of other users' changes too.
+│                                 Nothing queued / processed for a model without enabled rules (its index is never built); pending
+│                                 capped 50k per model; "wait for the ID index" logged at most every 30 s.
 │                                 DocumentChanged hook -> queues added/modified ids -> raises
 │                                 queue/AssignIdsEvent. IsAssigning flag stops re-entry. QueueFromSync() is called by
 │                                 IncrementalSyncRunner with the change set (other users' elements) and only PARKS them:
@@ -562,10 +564,12 @@ ProjectPerseus/
 │   │                             HwndSource.CompositionTarget.TransformFromDevice. Runs on
 │   │                             ViolationOverlayController's dedicated STA thread. Markers are rings
 │   │                             enclosing each element's projected bbox (min 28px, dark halo + tint).
-│   │                             Hidden during navigation: a WH_MOUSE_LL hook (installed only while
+│   │                             Hidden during navigation: middle button polled on the tick (GetAsyncKeyState, over the viewport),
+│   │                             Revit's SetViewMoving (wheel / ViewCube / view switch) and the Revit window moving / resizing (client
+│   │                             rect changed: no viewport walk / layout / legend until stable); faded back in on a frame computed after
+│   │                             settling. NO mouse hook (the system-wide WH_MOUSE_LL hook stalled desktop input, removed 2026-12-04).
+│   │                             Viewport walk cached (client rect + view window rect, 1 s max age); its log only once stable 1 s.
 │   │                             Labels + icon-only rows laid out without collisions (util/LabelPlacer), leader lines in the entry colour.
-│   │                             markers exist) catches middle-drag / wheel over the viewport, plus
-│   │                             Revit's SetViewMoving; faded back in on a frame computed after settling.
 │   ├── ViolationOverlayController.cs NEW (2026-08-04). Static controller. Owns a dedicated STA
 │   │                             thread running Dispatcher.Run(). EnsureHandle() creates the HWND
 │   │                             without showing the window. Volatile publish pattern: _overlay
@@ -697,7 +701,8 @@ ProjectPerseus/
 │                                 owns (OwnershipTracker), click opens OwnershipForm. Violations: count coloured by worst
 │                                 severity (ViolationHighlightController.Update), hidden at 0 or when the counts are for
 │                                 another document (SetActiveDocument/DocKey), click opens ViolationListForm.Open.
-│                                 250 ms DispatcherTimer on the main thread; logs the status bar layout it found once.
+│                                 500 ms DispatcherTimer on the main thread (so it also runs inside Windows' move / size loop): does
+│                                 nothing while the Revit frame is moving; status-bar cluster position cached. Logs the bar layout once.
 ├── markers/                      NEW (2026-11-06). Parameter markers: rings + icons around elements by parameter value.
 │   ├── MarkerSetStore.cs         Private sets (models/MarkerSet) at %AppData%\ProjectPerseus\marker_sets.json AND on the server
 │   │                             (2026-11-30; django-perseus marker_sets.py, per Windows user: pushed 3 s after edits, Dirty/SyncedAt,
@@ -884,11 +889,13 @@ ProjectPerseus/
 │                                 (nearest expected position within tolerance, one-to-one). Records carry the sync baseline. MoveTo (in place,
 │                                 else re-place with instance parameters copied), FrameOf, TypeKey, UnusedPerseusPlanes.
 ├── ownership/                    NEW (2026-11-05). Element/workset ownership (worksharing) for the panel + badge.
-│   ├── OwnershipScanner.cs       Read-only scan of Revit's local ownership cache: CountMine() for the badge, Scan() for
+│   ├── OwnershipScanner.cs       Read-only scan of Revit's local ownership cache: MineCounter (resumable, sliced) / CountMine() for the badge, Scan() for
 │   │                             the panel (models/OwnershipSnapshot). Elements owned via their owned workset are reported
 │   │                             as the workset, not individually.
 │   └── OwnershipTracker.cs       Idling-driven, debounced recount of the ownership badge (also tells StatusBadgeController the active doc) (dirty on DocumentChanged / sync / view
-│                                 switch; 60 s periodic, 15 s while OwnershipForm is open; min gap scales with recount time).
+│                                 switch; 60 s periodic, 15 s while OwnershipForm is open; min gap scales with recount time, floor 10 s,
+│                                 document switches included). Badge recount time-sliced 40 ms per Idling tick (MineCounter), abandoned
+│                                 on dirty / DocumentSettle.Epoch / document change.
 │                                 While the panel is open each recount is a full Scan() that feeds badge + panel.
 ├── models/                       DTOs + geometry extractor.
 │   ├── ActionDto.cs              NEW (Step 2). DTO for all tracked user actions; ActionType string constants.

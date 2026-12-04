@@ -14,7 +14,10 @@ namespace ProjectPerseus.ui
     ///     [ eye ] [ ⚠ 12 ] [ 345 ]   | worksets | design options | ...
     ///    markers  violations  ownership
     /// Revit gives add-ins no way to add to the status bar, so each badge is a separate owned window placed over it
-    /// and re-placed every 250 ms (cheap: only moves when something moved). Runs on the Revit main thread.
+    /// and re-placed every 500 ms (cheap: only moves when something moved). Runs on the Revit main thread, which means
+    /// the timer also fires inside Windows' modal move / size loop while the user drags Revit: while the Revit frame
+    /// is moving nothing is touched (the badges catch up one tick after it stops), and the status bar's geometry is
+    /// cached so the child-window walk only reruns when the bar itself changed.
     /// The ownership badge is fed by OwnershipTracker; the violation badge by ViolationHighlightController.Update.
     /// Badge state is kept here even before Initialize, so updates that arrive early still show.
     /// </summary>
@@ -66,6 +69,16 @@ namespace ProjectPerseus.ui
         private static IntPtr _statusBar;
         private static bool _loggedLayout;
 
+        // Move / resize detection: the Revit frame's rect on the previous Place.
+        private static RECT _lastRevitRect;
+        // Cached status bar geometry: RightClusterLeft is an EnumChildWindows walk, rerun only when the bar handle or
+        // rect changes (or every BarRefreshMs, in case a status-bar control appeared without the bar moving).
+        private const int BarRefreshMs = 10000;
+        private static IntPtr _cachedBar;
+        private static RECT _cachedBarRect;
+        private static int _cachedClusterLeft;
+        private static long _cachedBarTicks;
+
         // Wanted state (applied by Place).
         private static bool _ownershipWanted;
         private static string _ownershipText = "0", _ownershipTip;
@@ -100,7 +113,8 @@ namespace ProjectPerseus.ui
                 _graph.Clicked += () => SafeInvoke(ToggleRelationships, "relationships");
                 markers.MarkerSetStore.Changed += Place;
 
-                _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                GetWindowRect(_revit, out _lastRevitRect);
+                _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
                 _timer.Tick += (s, e) => Place();
                 _timer.Start();
                 Place();
@@ -244,6 +258,14 @@ namespace ProjectPerseus.ui
                 if (!showMarkerSets && _markerSets != null && _markerSets.IsVisible) _markerSets.Hide();
                 if (!showOwnership && !showViolations && !showMarkers && !showGraph && !showMarkerSets) return;
 
+                // Revit being dragged / resized: leave the badges alone until its rect is stable for one tick.
+                // SetWindowPos against an owner mid-move, every badge, every tick, is what made dragging Revit stutter.
+                if (GetWindowRect(_revit, out RECT revitRect) && !SameRect(revitRect, _lastRevitRect))
+                {
+                    _lastRevitRect = revitRect;
+                    return;
+                }
+
                 if (_statusBar == IntPtr.Zero || !IsWindow(_statusBar) || !IsWindowVisible(_statusBar))
                     _statusBar = FindStatusBar(_revit);
 
@@ -251,7 +273,15 @@ namespace ProjectPerseus.ui
                 int anchorRight;
                 if (_statusBar != IntPtr.Zero && GetWindowRect(_statusBar, out bar))
                 {
-                    anchorRight = RightClusterLeft(_statusBar, bar) - 8;
+                    long now = Environment.TickCount;
+                    if (_statusBar != _cachedBar || !SameRect(bar, _cachedBarRect) || now - _cachedBarTicks > BarRefreshMs || now < _cachedBarTicks)
+                    {
+                        _cachedBar = _statusBar;
+                        _cachedBarRect = bar;
+                        _cachedClusterLeft = RightClusterLeft(_statusBar, bar);
+                        _cachedBarTicks = now;
+                    }
+                    anchorRight = _cachedClusterLeft - 8;
                 }
                 else
                 {
@@ -396,6 +426,9 @@ namespace ProjectPerseus.ui
             }, IntPtr.Zero);
             return left;
         }
+
+        private static bool SameRect(RECT a, RECT b) =>
+            a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom;
 
         private static string ClassOf(IntPtr h)
         {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using Autodesk.Revit.DB;
 using ProjectPerseus.logging;
 using ProjectPerseus.models;
@@ -17,25 +18,76 @@ namespace ProjectPerseus.ownership
     internal static class OwnershipScanner
     {
         /// <summary>
-        /// Fast path for the status-bar badge: elements this user owns individually, plus worksets they own.
+        /// Elements this user owns individually, plus worksets they own, in one go. The status-bar badge uses
+        /// <see cref="MineCounter"/> instead (time-sliced at idle); this is for one-off counts (OwnershipForm).
         /// </summary>
         internal static int CountMine(Document doc, out int myWorksets)
         {
-            myWorksets = 0;
-            if (doc == null || !doc.IsWorkshared) return 0;
+            var counter = StartCountMine(doc);
+            counter.Step(null, int.MaxValue);
+            myWorksets = counter.Worksets;
+            return counter.Count;
+        }
 
-            string me = doc.Application.Username ?? "";
-            var worksetOwners = WorksetOwners(doc);
-            foreach (var owner in worksetOwners.Values) if (SameUser(owner, me)) myWorksets++;
+        /// <summary>
+        /// Starts a resumable count of what this user owns: the element id list is taken now, then consumed by
+        /// <see cref="MineCounter.Step"/> in slices (OwnershipTracker, ~40 ms per Idling tick) so a big model never
+        /// freezes the UI for the whole count. The caller abandons it when the model changes.
+        /// </summary>
+        internal static MineCounter StartCountMine(Document doc) => new MineCounter(doc);
 
-            int count = 0;
-            foreach (ElementId id in AllElements(doc).ToElementIds())
+        internal sealed class MineCounter
+        {
+            internal readonly Document Doc;
+            internal readonly int Epoch;          // revit/DocumentSettle.Epoch when the id list was taken
+            internal int Count { get; private set; }
+            internal int Worksets { get; private set; }
+            internal bool Done { get; private set; }
+            internal long WorkMs { get; private set; } // time spent in Step so far (all slices)
+            internal int Total => _ids?.Count ?? 0;
+
+            private readonly IList<ElementId> _ids;
+            private readonly string _me;
+            private readonly Dictionary<int, string> _worksetOwners;
+            private int _pos;
+
+            internal MineCounter(Document doc)
             {
-                if (WorksharingUtils.GetCheckoutStatus(doc, id) != CheckoutStatus.OwnedByCurrentUser) continue;
-                if (myWorksets > 0 && ViaWorkset(doc, id, me, worksetOwners)) continue;
-                count++;
+                Doc = doc;
+                Epoch = DocumentSettle.Epoch(doc);
+                if (doc == null || !doc.IsWorkshared) { Done = true; return; }
+                var clock = Stopwatch.StartNew();
+                _me = doc.Application.Username ?? "";
+                _worksetOwners = WorksetOwners(doc);
+                int ws = 0;
+                foreach (var owner in _worksetOwners.Values) if (SameUser(owner, _me)) ws++;
+                Worksets = ws;
+                _ids = AllElements(doc).ToElementIds().ToList();
+                WorkMs = clock.ElapsedMilliseconds;
             }
-            return count;
+
+            /// <summary>Counts until done or budgetMs has passed on <paramref name="clock"/> (null: a fresh one).
+            /// Returns true when the count is complete.</summary>
+            internal bool Step(Stopwatch clock, int budgetMs)
+            {
+                if (Done) return true;
+                var own = Stopwatch.StartNew();
+                if (clock == null) clock = own;
+                int count = Count;
+                while (_pos < _ids.Count)
+                {
+                    ElementId id = _ids[_pos++];
+                    if (WorksharingUtils.GetCheckoutStatus(Doc, id) == CheckoutStatus.OwnedByCurrentUser
+                        && !(Worksets > 0 && ViaWorkset(Doc, id, _me, _worksetOwners)))
+                        count++;
+                    // Checking the clock every 256 elements keeps its cost negligible.
+                    if ((_pos & 0xFF) == 0 && clock.ElapsedMilliseconds >= budgetMs) break;
+                }
+                Count = count;
+                WorkMs += own.ElapsedMilliseconds;
+                if (_pos >= _ids.Count) Done = true;
+                return Done;
+            }
         }
 
         /// <summary>Everything every user owns, for the ownership panel.</summary>
