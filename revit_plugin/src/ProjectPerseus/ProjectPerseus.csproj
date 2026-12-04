@@ -692,8 +692,13 @@
     <Error Condition="!Exists('..\packages\Microsoft.Web.WebView2.1.0.3967.48\build\Microsoft.Web.WebView2.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.Web.WebView2.1.0.3967.48\build\Microsoft.Web.WebView2.targets'))" />
   </Target>
 
+  <!-- Per-machine tool locations (machine.props is gitignored; see machine.props.sample
+       at the repo root). This repo is cloned on more than one PC, so nothing that varies
+       per machine - drive letters, Inno Setup / MSBuild locations - may be committed. -->
+  <Import Project="$(MSBuildProjectDirectory)\..\..\..\machine.props" Condition="Exists('$(MSBuildProjectDirectory)\..\..\..\machine.props')" />
+
   <PropertyGroup>
-    <InnoSetupCompiler Condition="'$(InnoSetupCompiler)' == ''">C:\Program Files (x86)\Inno Setup 6\ISCC.exe</InnoSetupCompiler>
+    <InnoSetupCompiler Condition="'$(InnoSetupCompiler)' == ''">$(MSBuildProgramFiles32)\Inno Setup 6\ISCC.exe</InnoSetupCompiler>
   </PropertyGroup>
 
   <!-- BumpVersion must run BEFORE Build so CoreCompile bakes the new AssemblyVersion
@@ -710,7 +715,12 @@
   <Target Name="BuildInstaller" AfterTargets="Build"
           DependsOnTargets="BuildOtherYears"
           Condition="'$(IsMultiYearSubBuild)' != 'true'">
+    <!-- Not every machine has Inno Setup (a debug-only box does not need it). Say so once
+         rather than emitting a build warning on every single build. -->
+    <Message Importance="high" Text="Perseus: skipping installer - Inno Setup not found at '$(InnoSetupCompiler)'. Set &lt;InnoSetupCompiler&gt; in machine.props to build installers on this machine."
+             Condition="!Exists('$(InnoSetupCompiler)')" />
     <Exec Command="&quot;$(InnoSetupCompiler)&quot; &quot;$(ProjectDir)..\..\installer\perseus_installer.iss&quot;"
+          Condition="Exists('$(InnoSetupCompiler)')"
           ContinueOnError="WarnAndContinue" />
   </Target>
 

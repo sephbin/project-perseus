@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  machine.props.sample  —  per-machine build settings.
+
+  WHY THIS EXISTS
+  This repo is cloned on more than one computer (different drive letters, different
+  tool installs). Anything whose correct value depends on WHICH machine you are on
+  must never be committed, or the two machines overwrite each other's settings and
+  you get a build that points at a path which does not exist.
+
+  HOW TO USE
+  Copy this file to  machine.props  in the repo root (it is gitignored) and set only
+  the values that differ on this machine. ProjectPerseus.csproj imports it if present;
+  .claude/build-hook.ps1 reads MSBuildExe from it. Everything left out falls back to a
+  sensible default derived from the repo's own location or from Program Files.
+
+  Nothing here is required: on a machine with standard tool locations you do not need
+  a machine.props at all.
+-->
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+
+    <!-- Inno Setup compiler. Default: $(MSBuildProgramFiles32)\Inno Setup 6\ISCC.exe
+         When this does not exist the installer step is skipped with a message rather
+         than failing - a debug-only machine does not need Inno Setup installed. -->
+    <!-- <InnoSetupCompiler>C:\Program Files (x86)\Inno Setup 6\ISCC.exe</InnoSetupCompiler> -->
+
+    <!-- MSBuild used by the Claude build hook. Default: found via vswhere, then PATH.
+         Set this only if vswhere cannot find the install you want to build with. -->
+    <!-- <MSBuildExe>C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe</MSBuildExe> -->
+
+    <!-- Set to true to stop every build bumping the version (useful on a machine used
+         only for debugging, where you do not want to produce release versions). -->
+    <!-- <SkipBumpVersion>true</SkipBumpVersion> -->
+
+  </PropertyGroup>
+</Project>

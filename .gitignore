@@ -2,3 +2,31 @@
 
 # Claude session change log — read by build-commit.ps1 for commit messages, never committed itself
 .claude_changes.md
+
+# ── Per-machine, never shared between computers ────────────────────────────────
+# This repo is cloned on more than one PC (different drives, different tool
+# installs). Anything whose contents depend on WHICH machine you are on belongs
+# here, not in git. Shared settings go in .claude/settings.json; machine paths go
+# in .claude/settings.local.json and machine.props, both ignored below.
+
+# Claude Code: settings.json is shared, settings.local.json is per-machine.
+.claude/settings.local.json
+**/.claude/settings.local.json
+
+# Per-machine MSBuild overrides (Inno Setup path, Revit years, ...). See machine.props.sample.
+machine.props
+
+# Visual Studio per-user state (solution options, file index, sqlite)
+.vs/
+
+# Build output. Note: Json120r3/Bin is a vendored dependency and stays tracked,
+# so these are rooted at the two projects rather than a bare "bin/".
+revit_plugin/src/ProjectPerseus/bin/
+revit_plugin/src/ProjectPerseus/obj/
+revit_plugin/src/ProjectPerseusTests/bin/
+revit_plugin/src/ProjectPerseusTests/obj/
+revit_plugin/src/packages/
+
+# Python bytecode (icon tools)
+__pycache__/
+*.pyc

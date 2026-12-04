@@ -1,8 +1,25 @@
 {
+  "//": "SHARED between every machine this repo is cloned on. Nothing here may name a drive, a user folder or a tool install - those go in .claude/settings.local.json (gitignored). See .claude/README.md.",
   "theme": "custom:purple",
   "permissions": {
     "allow": [
-      "PowerShell(Get-ChildItem *)"
+      "ReadFile(**)",
+      "Find(**)",
+      "Search(**)",
+      "Grep(**)",
+      "Bash(git *)",
+      "PowerShell(git *)",
+      "Bash(Get-Content *)",
+      "Bash(Get-ChildItem *)",
+      "PowerShell(Get-ChildItem *)",
+      "PowerShell(Test-Path *)",
+      "PowerShell(Get-Command *)",
+      "PowerShell(head *)",
+      "Bash(Select-Object *)",
+      "Bash(Sort-Object)",
+      "Bash(Format-Table FullName)",
+      "WebFetch(domain:www.revitapidocs.com)",
+      "WebFetch(domain:apidocs.co)"
     ]
   }
 }

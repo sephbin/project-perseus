@@ -12,7 +12,12 @@
 ; when the installer is compiled is left out, with its Revit versions. Pre-ticked: Revit versions on this PC, or
 ; already carrying Perseus. Silent / IT installs: /COMPONENTS="revit2024,revit2026", otherwise the detected versions.
 ; To move a Revit version to another parent: change Parent() below AND the matching Components lists.
-#define Bin "E:\mydev\project-perseus\revit_plugin\src\ProjectPerseus\bin\x64\Debug "
+; Bin is derived from THIS script's location (ISPP SourcePath, trailing backslash included) so the
+; installer compiles on any machine / any drive. Override with ISCC /DBin="<path>\Debug " if needed.
+; The trailing space is deliberate: Bin + "2026" must read "...\Debug 2026".
+#ifndef Bin
+  #define Bin SourcePath + "..\src\ProjectPerseus\bin\x64\Debug "
+#endif
 #define Built(str P) FileExists(Bin + P + "\ProjectPerseus.dll")
 #define Has23 Built("2023")
 #define Has26 Built("2026")

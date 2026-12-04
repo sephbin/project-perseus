@@ -102,6 +102,28 @@ IMPORTANT — Claude must maintain .claude_changes.md during every session:
 - Do NOT clear the file manually — build-commit.ps1 clears it after a successful Release build.
 - If the file is empty at build time the commit message will just say "Manual build".
 
+5.1 Per-machine settings (this repo is cloned on more than one computer)
+
+Nothing that names a drive letter, a user folder or a tool install may be committed —
+two machines sharing one branch would otherwise overwrite each other and leave paths
+that do not exist. The split:
+
+  SHARED (in git)                     PER-MACHINE (gitignored)
+  .claude/settings.json               .claude/settings.local.json   (hooks, additionalDirectories)
+  .claude/build-hook.ps1              machine.props                 (see machine.props.sample)
+  .claude/commit-hook.ps1
+
+Scripts are shared; the decision to RUN them is per-machine. The hook scripts derive the
+repo root from $PSScriptRoot and find MSBuild via vswhere, so the same file works on any
+machine; hook wiring lives only in each machine's settings.local.json (snippet in
+.claude/README.md). ProjectPerseus.csproj imports machine.props if present — that is where
+InnoSetupCompiler, MSBuildExe and SkipBumpVersion go. perseus_installer.iss derives its
+Bin folder from ISPP SourcePath; the installer step is skipped with a message (not a
+warning) on machines without Inno Setup. Build output (bin/, obj/, .vs/) is not tracked.
+
+When adding a hook or script here, never paste an absolute path: use $PSScriptRoot in a
+script and $CLAUDE_PROJECT_DIR in a hook command.
+
 6. File Structure & Code Organization (revit_plugin/src/ProjectPerseus/)
 
 This section is the canonical map of where plugin code lives. When folders, files, or
