@@ -13,20 +13,20 @@ using ProjectPerseus.ui;
 namespace ProjectPerseus.ownership
 {
     /// <summary>
-    /// Keeps the status-bar ownership badge current for the active document. Edits, syncs, document switches and
-    /// relinquishing mark the count dirty; the recount happens on Idling, debounced, and the minimum gap between
-    /// recounts grows with how long a recount takes so big models stay responsive. A slow periodic recount also
-    /// catches changes no event reports (e.g. Revit's own Relinquish All Mine).
+    /// Keeps the status-bar ownership badge current for the active document. Event-driven only: edits, syncs,
+    /// document switches and Perseus's own relinquish mark the count dirty and it is recounted once on Idling (which
+    /// Revit raises after each user action, not while nobody is doing anything). No periodic recount (removed
+    /// 2026-12-06): it was the main idle-time cost on big models. Edits respect a minimum gap that grows with how long
+    /// a recount takes. Not seen: Revit's own Relinquish All Mine (no event), corrected by the next edit / sync /
+    /// document switch.
     /// The badge recount is time-sliced (OwnershipScanner.MineCounter, IdleBudgetMs per Idling tick, like
     /// ids/IdIndexMaintainer): a part-finished pass is abandoned when the model changes (dirty, DocumentSettle.Epoch,
-    /// another document active) and the badge only takes a completed count. Switching documents respects the minimum
-    /// gap too (the old count shows for a moment). With the ownership panel open the full Scan() runs in one go.
+    /// another document active) and the badge only takes a completed count. A document switch recounts once after 1 s
+    /// on the new model (no min gap); meanwhile the badge shows that model's last count, or hides, never another
+    /// model's. With the ownership panel open the full Scan() runs in one go.
     /// </summary>
     internal static class OwnershipTracker
     {
-        private static readonly TimeSpan Periodic = TimeSpan.FromSeconds(60);
-        // While the ownership panel is open it should follow changes closely, so the periodic rescan is quicker.
-        private static readonly TimeSpan PeriodicWithPanel = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan MinGapFloor = TimeSpan.FromSeconds(10);
         private const int IdleBudgetMs = 40; // per Idling tick, so Revit stays responsive
         private static readonly TimeSpan MinGapCeiling = TimeSpan.FromSeconds(60);
@@ -38,6 +38,15 @@ namespace ProjectPerseus.ownership
         private static bool _refreshFormAfterSync;
         private static OwnershipScanner.MineCounter _pass; // badge recount in progress (sliced)
 
+        // Document switches: one recount once the user has stayed on the model this long (no min gap; the count is
+        // sliced, only taking the id list is one hit, so rapid alt-tabbing shouldn't pay it on every switch).
+        private static readonly TimeSpan SwitchSettle = TimeSpan.FromSeconds(1);
+        private static string _activeKey;
+        private static DateTime _activeSince;
+        // Last completed count per document, shown at once on a switch back (else the badge hides until counted).
+        private static readonly System.Collections.Generic.Dictionary<string, (int Count, int Worksets, string Title)> _lastCounts =
+            new System.Collections.Generic.Dictionary<string, (int, int, string)>();
+
         internal static void Subscribe(UIControlledApplication app)
         {
             OwnershipUiEvent.Create();
@@ -45,7 +54,6 @@ namespace ProjectPerseus.ownership
             StatusBadgeController.OnViolationsClick = () => OwnershipUiEvent.Run(ViolationListForm.Open);
 
             app.Idling += OnIdling;
-            app.ViewActivated += OnViewActivated;
             app.ControlledApplication.DocumentChanged += OnDocumentChanged;
             app.ControlledApplication.DocumentSynchronizedWithCentral += OnSynced;
             app.ControlledApplication.DocumentClosed += OnDocumentClosed;
@@ -54,7 +62,6 @@ namespace ProjectPerseus.ownership
         internal static void Unsubscribe(UIControlledApplication app)
         {
             app.Idling -= OnIdling;
-            app.ViewActivated -= OnViewActivated;
             app.ControlledApplication.DocumentChanged -= OnDocumentChanged;
             app.ControlledApplication.DocumentSynchronizedWithCentral -= OnSynced;
             app.ControlledApplication.DocumentClosed -= OnDocumentClosed;
@@ -63,9 +70,8 @@ namespace ProjectPerseus.ownership
 
         internal static void MarkDirty() => _dirty = true;
 
-        private static void OnViewActivated(object sender, ViewActivatedEventArgs e) => _dirty = true;
         private static void OnDocumentChanged(object sender, DocumentChangedEventArgs e) => _dirty = true;
-        private static void OnDocumentClosed(object sender, DocumentClosedEventArgs e) { _dirty = true; _pass = null; }
+        private static void OnDocumentClosed(object sender, DocumentClosedEventArgs e) { _dirty = true; _pass = null; _lastCounts.Clear(); }
 
         private static void OnSynced(object sender, DocumentSynchronizedWithCentralEventArgs e)
         {
@@ -89,12 +95,22 @@ namespace ProjectPerseus.ownership
                 {
                     StatusBadgeController.HideOwnership();
                     _lastDocKey = null;
+                    _activeKey = null;
                     return;
+                }
+
+                string key = StatusBadgeController.DocKey(doc);
+                if (key != _activeKey)
+                {
+                    // Never show another model's count: this model's last one if known, else nothing until counted.
+                    _activeKey = key;
+                    _activeSince = DateTime.UtcNow;
+                    if (_lastCounts.TryGetValue(key, out var last)) StatusBadgeController.ShowOwnership(last.Count, last.Worksets, last.Title);
+                    else StatusBadgeController.HideOwnership();
                 }
 
                 if (!DocumentSettle.IsSettled(doc)) return; // no ownership scan during / just after save, sync, reload
 
-                string key = StatusBadgeController.DocKey(doc);
                 bool panel = OwnershipForm.IsOpen;
 
                 // A sliced pass in progress: abandon it if the model changed under it (or the panel took over).
@@ -106,9 +122,11 @@ namespace ProjectPerseus.ownership
                 {
                     DateTime now = DateTime.UtcNow;
                     bool switched = key != _lastDocKey;
-                    bool due = _dirty || switched || _refreshFormAfterSync || now - _lastScan >= (panel ? PeriodicWithPanel : Periodic);
-                    // Switching document no longer skips the gap: with two big models open every alt-tab was a full scan.
-                    if (!due || now - _lastScan < _minGap) return;
+                    bool due = _dirty || switched || _refreshFormAfterSync;
+                    if (!due) return;
+                    // A switch recounts once, after SwitchSettle on the new model, ignoring the gap (sliced, so cheap per
+                    // tick; switching away abandons it). Everything else respects the gap.
+                    if (switched ? now - _activeSince < SwitchSettle : now - _lastScan < _minGap) return;
 
                     if (panel)
                     {
@@ -153,6 +171,7 @@ namespace ProjectPerseus.ownership
             _refreshFormAfterSync = false;
             _lastScan = DateTime.UtcNow;
             _lastDocKey = key;
+            _lastCounts[key] = (count, worksets, title);
             // A recount that takes 2 s of work waits at least 20 s before the next one.
             _minGap = TimeSpan.FromMilliseconds(Math.Min(MinGapCeiling.TotalMilliseconds,
                                                          Math.Max(MinGapFloor.TotalMilliseconds, ms * 10)));

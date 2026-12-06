@@ -892,10 +892,12 @@ ProjectPerseus/
 │   ├── OwnershipScanner.cs       Read-only scan of Revit's local ownership cache: MineCounter (resumable, sliced) / CountMine() for the badge, Scan() for
 │   │                             the panel (models/OwnershipSnapshot). Elements owned via their owned workset are reported
 │   │                             as the workset, not individually.
-│   └── OwnershipTracker.cs       Idling-driven, debounced recount of the ownership badge (also tells StatusBadgeController the active doc) (dirty on DocumentChanged / sync / view
-│                                 switch; 60 s periodic, 15 s while OwnershipForm is open; min gap scales with recount time, floor 10 s,
-│                                 document switches included). Badge recount time-sliced 40 ms per Idling tick (MineCounter), abandoned
-│                                 on dirty / DocumentSettle.Epoch / document change.
+│   └── OwnershipTracker.cs       Event-driven recount of the ownership badge on Idling (also tells StatusBadgeController the active doc):
+│                                 dirty on DocumentChanged / sync / Perseus relinquish, NO periodic recount (Idling follows user actions).
+│                                 Edits: min gap scaling with recount time, floor 10 s. Document switch: one recount after 1 s on the
+│                                 model (no gap); meanwhile that model's last count (cached per doc) or no badge, never another model's.
+│                                 Revit's own Relinquish All Mine is unseen until the next trigger. Badge recount time-sliced 40 ms per
+│                                 Idling tick (MineCounter), abandoned on dirty / DocumentSettle.Epoch / document change.
 │                                 While the panel is open each recount is a full Scan() that feeds badge + panel.
 ├── models/                       DTOs + geometry extractor.
 │   ├── ActionDto.cs              NEW (Step 2). DTO for all tracked user actions; ActionType string constants.
