@@ -43,7 +43,7 @@ DefaultGroupName=Andrew Butler
 DefaultDirName={autopf}\Project Perseus
 
 ; --- 3. Installer Output ---
-OutputBaseFilename=Install_ProjectPerseus_{#SetupSetting("AppVersion")}-dev
+OutputBaseFilename=Install_ProjectPerseus_{#SetupSetting("AppVersion")}
 Compression=lzma
 SolidCompression=yes
 
