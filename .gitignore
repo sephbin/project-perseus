@@ -23,7 +23,13 @@ machine.props
 
 # Build output. Note: Json120r3/Bin is a vendored dependency and stays tracked,
 # so these are rooted at the two projects rather than a bare "bin/".
-revit_plugin/src/ProjectPerseus/bin/
+# EXCEPT the two plugin builds Revit loads: the work PC's add-in manifests point at bin\x64\Debug 2023 and
+# Debug 2026 in its clone, so pulling must bring the freshly built DLLs (build-commit.ps1 adds them each build).
+revit_plugin/src/ProjectPerseus/bin/*
+!revit_plugin/src/ProjectPerseus/bin/x64/
+revit_plugin/src/ProjectPerseus/bin/x64/*
+!revit_plugin/src/ProjectPerseus/bin/x64/Debug 2023/
+!revit_plugin/src/ProjectPerseus/bin/x64/Debug 2026/
 revit_plugin/src/ProjectPerseus/obj/
 revit_plugin/src/ProjectPerseusTests/bin/
 revit_plugin/src/ProjectPerseusTests/obj/

@@ -127,7 +127,9 @@ machine; hook wiring lives only in each machine's settings.local.json (snippet i
 .claude/README.md). ProjectPerseus.csproj imports machine.props if present — that is where
 InnoSetupCompiler, MSBuildExe and SkipBumpVersion go. perseus_installer.iss derives its
 Bin folder from ISPP SourcePath; the installer step is skipped with a message (not a
-warning) on machines without Inno Setup. Build output (bin/, obj/, .vs/) is not tracked.
+warning) on machines without Inno Setup. Build output (bin/, obj/, .vs/) is not tracked, EXCEPT
+revit_plugin/src/ProjectPerseus/bin/x64/Debug 2023 and Debug 2026 (2026-12-07): the work PC's Revit add-in
+manifests load the DLL from those folders in its clone, so every build commits them and a pull updates Revit.
 
 When adding a hook or script here, never paste an absolute path: use $PSScriptRoot in a
 script and $env:CLAUDE_PROJECT_DIR in a hook command (hooks run in PowerShell: a bare
