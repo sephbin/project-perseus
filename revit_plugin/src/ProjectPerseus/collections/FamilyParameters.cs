@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -155,11 +155,27 @@ namespace ProjectPerseus.collections
             public List<string> Problems = new List<string>();
         }
 
+        /// <summary>
+        /// An element holding members, as PLAIN DATA: loading a family back invalidates the Family / FamilySymbol objects
+        /// read before it ("The referenced object is not valid"), so nothing Revit-side is kept across the reload; elements
+        /// are looked up again by UniqueId.
+        /// </summary>
         private class Holder
         {
-            public Element El;
-            public Family Family;
-            public Dictionary<string, string> Values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            [JsonProperty("unique_id")] public string UniqueId;
+            [JsonProperty("id")] public long Id;
+            [JsonProperty("name")] public string Name;
+            [JsonProperty("family")] public string Family;
+            [JsonIgnore] public long FamilyId;
+            [JsonProperty("values")] public Dictionary<string, string> Values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private class BackupFile
+        {
+            [JsonProperty("model")] public string Model;
+            [JsonProperty("collection")] public string Collection;
+            [JsonProperty("saved")] public string Saved;
+            [JsonProperty("elements")] public List<Holder> Elements = new List<Holder>();
         }
 
         /// <summary>
@@ -177,7 +193,9 @@ namespace ProjectPerseus.collections
             if (bound.Count == 0) return $"'{membersName}' isn't a project parameter in this model: nothing to move.";
 
             // Every element of the bound categories holding a value (owners and anything else the binding reached).
-            var holders = new Dictionary<ElementId, Holder>();
+            var holders = new Dictionary<long, Holder>();
+            var refuse = new List<string>();
+            var familyIds = new List<long>();
             foreach (var b in bound)
             {
                 var cats = b.Binding?.Categories.Cast<Category>().Select(x => x.Id).ToList() ?? new List<ElementId>();
@@ -188,23 +206,27 @@ namespace ProjectPerseus.collections
                 {
                     string v = el.get_Parameter(b.Def)?.AsString();
                     if (string.IsNullOrEmpty(v)) continue;
-                    if (!holders.TryGetValue(el.Id, out var h)) holders[el.Id] = h = new Holder { El = el, Family = FamilyOf(el) };
+                    long id = el.Id.GetIdValue();
+                    if (!holders.TryGetValue(id, out var h))
+                    {
+                        var fam = FamilyOf(el);
+                        holders[id] = h = new Holder
+                        {
+                            UniqueId = el.UniqueId, Id = id, Name = CollectionStore.NameOf(el),
+                            Family = fam?.Name, FamilyId = fam?.Id.GetIdValue() ?? 0,
+                        };
+                        // Refuse before touching anything.
+                        if (fam == null) refuse.Add($"{h.Name} isn't a loadable family (system or in-place), so it can't hold the parameter itself");
+                        else if (!IdAssigner.CanEdit(doc, el.Id)) refuse.Add($"{h.Name} is checked out by someone else or out of date");
+                        else if (!familyIds.Contains(h.FamilyId))
+                        {
+                            familyIds.Add(h.FamilyId);
+                            string why = Blocker(doc, fam);
+                            if (why != null) refuse.Add(why);
+                        }
+                    }
                     h.Values[b.Name] = v;
                 }
-            }
-
-            // Refuse before touching anything.
-            var refuse = new List<string>();
-            foreach (var h in holders.Values)
-            {
-                if (h.Family == null) refuse.Add($"{CollectionStore.NameOf(h.El)} isn't a loadable family (system or in-place), so it can't hold the parameter itself");
-                else if (!IdAssigner.CanEdit(doc, h.El.Id)) refuse.Add($"{CollectionStore.NameOf(h.El)} is checked out by someone else or out of date");
-            }
-            var families = holders.Values.Where(h => h.Family != null).Select(h => h.Family).GroupBy(f => f.Id).Select(g => g.First()).ToList();
-            foreach (var f in families)
-            {
-                string why = Blocker(doc, f);
-                if (why != null) refuse.Add(why);
             }
             if (refuse.Count > 0)
                 return "Nothing was changed: " + string.Join("; ", refuse.Distinct().Take(5)) + (refuse.Count > 5 ? $" (+{refuse.Count - 5} more)" : "") + ".";
@@ -212,69 +234,75 @@ namespace ProjectPerseus.collections
             result.Backup = Backup(doc, c, holders.Values);
             bool isInstance = !(bound[0].Binding is TypeBinding);
             var parameters = bound.Select(b => (b.Name, b.Guid)).ToList();
+            var names = parameters.Select(p => p.Name).ToList();
+            var defs = bound.Select(b => b.Def).ToList();
 
             using (var tx = new Transaction(doc, $"Perseus: Remove project parameter '{membersName}'"))
             {
                 tx.Start();
-                foreach (var b in bound) doc.ParameterBindings.Remove(b.Def);
+                foreach (var d in defs) doc.ParameterBindings.Remove(d);
                 if (tx.Commit() != TransactionStatus.Committed) return "Revit didn't remove the project parameter; nothing was changed.";
             }
-            Log.Info($"[FamilyParameters] {c.Name}: removed project parameter(s) {string.Join(", ", bound.Select(b => b.Name))}; " +
-                     $"{holders.Count} element(s) in {families.Count} famil(ies) held values (backup {result.Backup}).");
+            Log.Info($"[FamilyParameters] {c.Name}: removed project parameter(s) {string.Join(", ", names)}; " +
+                     $"{holders.Count} element(s) in {familyIds.Count} famil(ies) held values (backup {result.Backup}).");
 
             string group = ParameterNames.Group(doc);
-            var loaded = new HashSet<ElementId>();
-            foreach (var f in families)
+            var loaded = new HashSet<long>();
+            foreach (long fid in familyIds)
             {
+                // Fetched fresh each time: an earlier reload may have invalidated objects read before it.
+                if (!(doc.GetElement(RevitExtensions.CreateId(fid)) is Family f)) { result.Problems.Add($"family {fid} no longer exists"); continue; }
                 string err = AddToFamily(doc, f, parameters, isInstance, group, out int added);
                 if (err != null) { result.Problems.Add(err); continue; }
-                loaded.Add(f.Id);
+                loaded.Add(fid);
                 if (added > 0) result.Families++;
             }
 
+            WriteValues(doc, membersName, holders.Values.Where(h => loaded.Contains(h.FamilyId)), parameters, result);
+            if (result.Problems.Count > 0)
+                Log.Warn($"[FamilyParameters] {c.Name} move: {string.Join("; ", result.Problems)} (values are in {result.Backup}).");
+            Log.Info($"[FamilyParameters] {c.Name}: moved into {loaded.Count} famil(ies), {result.Values} value(s) on {result.Elements} element(s) restored.");
+            return null;
+        }
+
+        /// <summary>Writes holders' values onto their elements (looked up by UniqueId), one transaction.</summary>
+        private static void WriteValues(Document doc, string membersName, IEnumerable<Holder> holders, IList<(string Name, Guid? Guid)> parameters,
+                                        MoveResult result)
+        {
             using (var tx = new Transaction(doc, $"Perseus: Restore '{membersName}' values"))
             {
                 tx.Start();
-                foreach (var h in holders.Values)
+                foreach (var h in holders)
                 {
-                    if (!loaded.Contains(h.Family.Id)) continue;
-                    var el = doc.GetElement(h.El.Id);
+                    var el = doc.GetElement(h.UniqueId);
+                    if (el == null) { result.Problems.Add($"{h.Name} no longer exists"); continue; }
+                    if (!IdAssigner.CanEdit(doc, el.Id)) { result.Problems.Add($"{h.Name} is checked out by someone else"); continue; }
                     int wrote = 0;
                     foreach (var kv in h.Values)
                     {
-                        var b = bound.First(x => string.Equals(x.Name, kv.Key, StringComparison.OrdinalIgnoreCase));
-                        var p = (b.Guid.HasValue ? el?.get_Parameter(b.Guid.Value) : null) ?? el?.LookupParameter(kv.Key);
-                        if (p != null && p.StorageType == StorageType.String && p.Set(kv.Value)) { wrote++; result.Values++; }
-                        else result.Problems.Add($"couldn't write '{kv.Key}' back on {CollectionStore.NameOf(el ?? h.El)}");
+                        var guid = parameters?.FirstOrDefault(x => string.Equals(x.Name, kv.Key, StringComparison.OrdinalIgnoreCase)).Guid;
+                        var p = (guid.HasValue ? el.get_Parameter(guid.Value) : null) ?? el.LookupParameter(kv.Key);
+                        if (p == null || p.StorageType != StorageType.String) { result.Problems.Add($"{h.Name} has no '{kv.Key}' parameter"); continue; }
+                        if ((p.AsString() ?? "") == kv.Value) { wrote++; continue; }
+                        if (p.Set(kv.Value)) { wrote++; result.Values++; }
+                        else result.Problems.Add($"couldn't write '{kv.Key}' on {h.Name}");
                     }
                     if (wrote > 0) result.Elements++;
                 }
                 tx.Commit();
             }
-            if (result.Problems.Count > 0)
-                Log.Warn($"[FamilyParameters] {c.Name} move: {string.Join("; ", result.Problems)} (values are in {result.Backup}).");
-            Log.Info($"[FamilyParameters] {c.Name}: moved into {families.Count} famil(ies), {result.Values} value(s) on {result.Elements} element(s) restored.");
-            return null;
         }
+
+        private static string BackupFolder =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProjectPerseus", "collection_backups");
 
         private static string Backup(Document doc, CollectionDto c, IEnumerable<Holder> holders)
         {
             try
             {
-                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProjectPerseus", "collection_backups");
-                Directory.CreateDirectory(dir);
-                string file = Path.Combine(dir, $"{Safe(doc.Title)}-{Safe(c.Name)}-{DateTime.Now:yyyyMMdd-HHmmss}.json");
-                var data = new
-                {
-                    model = doc.Title,
-                    collection = c.Name,
-                    saved = DateTime.Now.ToString("o"),
-                    elements = holders.Select(h => new
-                    {
-                        unique_id = h.El.UniqueId, id = h.El.Id.GetIdValue(), name = CollectionStore.NameOf(h.El),
-                        family = h.Family?.Name, values = h.Values,
-                    }),
-                };
+                Directory.CreateDirectory(BackupFolder);
+                string file = Path.Combine(BackupFolder, $"{Safe(doc.Title)}-{Safe(c.Name)}-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+                var data = new BackupFile { Model = doc.Title, Collection = c.Name, Saved = DateTime.Now.ToString("o"), Elements = holders.ToList() };
                 File.WriteAllText(file, JsonConvert.SerializeObject(data, Formatting.Indented));
                 return file;
             }
@@ -283,6 +311,80 @@ namespace ProjectPerseus.collections
                 Log.Warn($"[FamilyParameters] backup failed: {ex.Message}");
                 return "(backup failed: " + ex.Message + ")";
             }
+        }
+
+        private static BackupFile ReadBackup(string file)
+        {
+            try { return JsonConvert.DeserializeObject<BackupFile>(File.ReadAllText(file)); }
+            catch (Exception ex) { Log.Info($"[FamilyParameters] backup {file}: {ex.Message}"); return null; }
+        }
+
+        /// <summary>
+        /// The newest backup of this model + collection whose values aren't all in the model now (a move that stopped before
+        /// writing them back), or null. Cheap: only the backed-up elements are read.
+        /// </summary>
+        internal static string PendingBackup(Document doc, CollectionDto c)
+        {
+            try
+            {
+                if (!Directory.Exists(BackupFolder)) return null;
+                string prefix = $"{Safe(doc.Title)}-{Safe(c.Name)}-";
+                foreach (var file in Directory.GetFiles(BackupFolder, prefix + "*.json").OrderByDescending(f => f, StringComparer.Ordinal))
+                {
+                    var b = ReadBackup(file);
+                    if (b == null || !string.Equals(b.Collection, c.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                    bool missing = b.Elements.Any(h =>
+                    {
+                        var el = doc.GetElement(h.UniqueId);
+                        return el != null && h.Values.Any(kv => string.IsNullOrEmpty(el.LookupParameter(kv.Key)?.AsString()));
+                    });
+                    return missing ? file : null; // only the newest backup counts
+                }
+            }
+            catch (Exception ex) { Log.Info($"[FamilyParameters] pending backup: {ex.Message}"); }
+            return null;
+        }
+
+        /// <summary>
+        /// Writes a backup's values back (elements by UniqueId, parameters by name). Elements whose family lacks the parameter
+        /// get it first (AddToFamily). Only empty values are filled: anything set since the backup is kept. Returns an error or null.
+        /// </summary>
+        internal static string RestoreBackup(Document doc, CollectionDto c, string file, out MoveResult result)
+        {
+            result = new MoveResult { Backup = file };
+            var b = ReadBackup(file);
+            if (b == null) return "Couldn't read the backup file.";
+            var names = b.Elements.SelectMany(h => h.Values.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var parameters = names.Select(n => (n, (Guid?)null)).ToList();
+
+            // Families lacking the parameter get it first (a move that failed before loading them).
+            string group = ParameterNames.Group(doc);
+            var done = new HashSet<long>();
+            foreach (var h in b.Elements)
+            {
+                var el = doc.GetElement(h.UniqueId);
+                if (el == null || names.All(n => el.LookupParameter(n) != null)) continue;
+                var fam = FamilyOf(el);
+                if (fam == null || !done.Add(fam.Id.GetIdValue())) continue;
+                string err = AddToFamily(doc, fam, parameters, !(el is ElementType), group, out int added);
+                if (err != null) result.Problems.Add(err);
+                else if (added > 0) result.Families++;
+            }
+
+            // Fill only what is empty now.
+            var todo = new List<Holder>();
+            foreach (var h in b.Elements)
+            {
+                var el = doc.GetElement(h.UniqueId);
+                if (el == null) { result.Problems.Add($"{h.Name} no longer exists"); continue; }
+                var empty = h.Values.Where(kv => string.IsNullOrEmpty(el.LookupParameter(kv.Key)?.AsString()))
+                                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                if (empty.Count > 0) todo.Add(new Holder { UniqueId = h.UniqueId, Name = h.Name, Values = empty });
+            }
+            if (todo.Count > 0) WriteValues(doc, CollectionStore.MembersName(doc, c), todo, null, result);
+            Log.Info($"[FamilyParameters] {c.Name}: restored {result.Values} value(s) on {result.Elements} element(s) from {file}" +
+                     (result.Problems.Count > 0 ? $"; problems: {string.Join("; ", result.Problems)}" : "") + ".");
+            return null;
         }
 
         private static string Safe(string s) => string.Concat((s ?? "").Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));

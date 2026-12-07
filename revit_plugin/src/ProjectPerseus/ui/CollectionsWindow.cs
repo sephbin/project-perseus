@@ -100,6 +100,7 @@ namespace ProjectPerseus.ui
         private readonly CheckBox _hideUsed;
         private readonly TextBlock _targetCount;
         private readonly Button _moveToFamilies;
+        private string _pendingBackup;   // backup of a move that didn't write its values back (button restores it)
         private readonly DispatcherTimer _filterSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
 
         private readonly DispatcherTimer _previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
@@ -492,7 +493,33 @@ namespace ProjectPerseus.ui
         {
             var c = _c;
             if (c == null) return;
-            if (IsDirty && !Confirm("Moving throws away the changes not applied yet. Continue?")) return;
+            if (IsDirty && !Confirm("This throws away the changes not applied yet. Continue?")) return;
+            if (_pendingBackup != null)
+            {
+                string file = _pendingBackup;
+                if (!Confirm($"Write the member values back from the backup?\n\n{file}\n\nOnly empty values are filled; anything set since is kept. " +
+                             "Families missing the parameter get it first.")) return;
+                Status("Restoring the values from the backup…");
+                OwnershipUiEvent.Run(app =>
+                {
+                    try
+                    {
+                        if (Instance != this || !DocOk(app)) return;
+                        string err = FamilyParameters.RestoreBackup(_doc, c, file, out var r);
+                        LoadCollection(_doc, c, _owner?.Id);
+                        if (err != null) { Status(err, true); return; }
+                        string msg = $"Restored {r.Values} value(s) on {r.Elements} element(s) from the backup.";
+                        if (r.Problems.Count > 0) msg += $"\n{r.Problems.Count} problem(s): {string.Join("; ", r.Problems.Take(3))}.";
+                        Status(msg, r.Problems.Count > 0);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"[Collections] restore backup: {ex.Message}");
+                        Status("Couldn't restore: " + ex.Message, true);
+                    }
+                });
+                return;
+            }
             if (!Confirm($"Move '{_membersName}' from a project parameter into the families of the {(c.OnType ? "types" : "elements")} holding members?\n\n" +
                          "• The current values are saved to a backup file first.\n" +
                          "• The project parameter is removed, the parameter (same GUID, so tags and schedules keep working) is added to " +
@@ -588,7 +615,13 @@ namespace ProjectPerseus.ui
 
             string where = c.OnType ? "types" : "placed elements";
             bool projectBound = FamilyParameters.ProjectBound(doc, c, _membersName).Count > 0;
-            _moveToFamilies.Visibility = c.InFamily && projectBound ? Visibility.Visible : Visibility.Collapsed;
+            _pendingBackup = c.InFamily && !projectBound ? FamilyParameters.PendingBackup(doc, c) : null;
+            _moveToFamilies.Content = _pendingBackup != null ? "Restore values from backup…" : "Move into families…";
+            _moveToFamilies.ToolTip = _pendingBackup != null
+                ? $"A move into the families didn't finish writing the values back. Restore them from {_pendingBackup} (only empty values are filled)."
+                : "The collection keeps its members in the families, but this model still has them in a project parameter. " +
+                  "Move the parameter and its values into the sign families (each family is edited and loaded back).";
+            _moveToFamilies.Visibility = c.InFamily && (projectBound || _pendingBackup != null) ? Visibility.Visible : Visibility.Collapsed;
             string storedIn = projectBound ? "project parameter" : c.InFamily ? "in the families" : "project parameter";
             _collectionInfo.Text = $"{_owners.Count} owner {where} · {_targets.Count} allowed members · " +
                                    (c.UsesSlots ? $"slots '{_membersName}'" : $"list '{_membersName}'") + $" ({storedIn})" +
@@ -1658,6 +1691,8 @@ namespace ProjectPerseus.ui
                 // Members in the family: may edit the owner's family and load it back (first member of a family / more slots).
                 string perr = CollectionStore.EnsureParameters(doc, c, members.Count, ownerEl);
                 if (perr != null) return "Couldn't apply: " + perr;
+                // A family reload invalidates element objects read before it: look the owner up again.
+                if (owner != null) ownerEl = doc.GetElement(RevitExtensions.CreateId(owner.Id));
                 _membersName = CollectionStore.MembersName(doc, c);
                 _overrideName = CollectionStore.OverrideName(doc, c);
             }

@@ -340,6 +340,9 @@ ProjectPerseus/
 │   │                             from CollectionsWindow Apply); system / in-place owners fall back to a project parameter. MoveToFamilies =
 │   │                             one-off migration of a project-parameter model (backup JSON in AppData\collection_backups, binding removed,
 │   │                             same GUID added to each holding family, values written back; refuses when anything is checked out).
+│   │                             Holds only plain data (ids / UniqueIds) across LoadFamily: a reload invalidates Family / FamilySymbol
+│   │                             objects read before it. PendingBackup / RestoreBackup = window button refilling empty values from the
+│   │                             newest backup of an unfinished move.
 │   └── CollectionStore.cs        Revit side: owners / targets (category, type vs instance, family regex), TargetIndex (resolver input),
 │                                 Read/WriteMembers (slots or list), Read/WriteOverrides, EnsureParameters (locked Perseus parameters, slots
 │                                 on demand, type binding when the collection lives on types). Names in use: ParameterNames.Recorded(
