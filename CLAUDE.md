@@ -93,6 +93,14 @@ x.y.z.0 = stable release (bump-version.ps1 -Stable; MSBuild /p:Stable=true; buil
 are named ..._x.y.z-dev.exe; commit messages end "dev" / "STABLE". The web app's Plugin users page counts only
 stable versions as latest / behind (django-perseus plugin_clients.channel_of; admins can reclassify a version).
 
+IT release repo (2026-12-07): after a STABLE build is committed + pushed, build-commit.ps1 runs publish-release.ps1,
+which mirrors an allowlist of tracked files (revit_plugin/src without CLAUDE.md files, perseus_installer.iss, manifests,
+Json120r3/Bin/net45, LICENSE, machine.props.sample) + installer/Install_ProjectPerseus_x.y.z.exe into the
+Cox-Architecture/ProjectPerseus clone (<ReleaseRepo> in machine.props, default ..\ProjectPerseus; skipped if absent),
+adds a change register entry to its README (SHA-256, source commit, .release_notes.md summary if any, every "- " change
+line from commits since the previous STABLE build), commits, tags vX.Y.Z and pushes. No Django / tools / plans / dev
+scripts go there. Refuses if that repo has uncommitted changes; -DryRun lists everything; re-run by hand if it fails.
+
 GitCommit calls build-commit.ps1 which reads .claude_changes.md from the repo root, uses its
 contents as the commit body, commits all staged changes, pushes, then clears the file.
 
@@ -122,7 +130,8 @@ Bin folder from ISPP SourcePath; the installer step is skipped with a message (n
 warning) on machines without Inno Setup. Build output (bin/, obj/, .vs/) is not tracked.
 
 When adding a hook or script here, never paste an absolute path: use $PSScriptRoot in a
-script and $CLAUDE_PROJECT_DIR in a hook command.
+script and $env:CLAUDE_PROJECT_DIR in a hook command (hooks run in PowerShell: a bare
+$CLAUDE_PROJECT_DIR is an empty variable and the hook fails with "-File ... does not exist").
 
 6. File Structure & Code Organization (revit_plugin/src/ProjectPerseus/)
 
@@ -323,6 +332,12 @@ ProjectPerseus/
 │   │                             name); owners checked out by others skipped. ClearOwner on last member removed (Apply). Audit runs it on every owner.
 │   ├── CollectionListController.cs NEW (2026-11-26). DocumentChanged -> changed ids -> OwnershipUiEvent -> CollectionLists.Refresh once
 │   │                             DocumentSettle settled (covers member edits and Collections window Apply). Feature switch "collections".
+│   ├── FamilyParameters.cs       NEW (2026-12-07). Members parameter IN THE OWNER'S FAMILY (CollectionDto.MembersIn "family", default;
+│   │                             server members_in): AddToFamily = EditFamily + FamilyManager.AddParameter (Perseus locked shared GUID)
+│   │                             + LoadFamily keeping project values, only for families that get members (CollectionStore.EnsureParameters
+│   │                             from CollectionsWindow Apply); system / in-place owners fall back to a project parameter. MoveToFamilies =
+│   │                             one-off migration of a project-parameter model (backup JSON in AppData\collection_backups, binding removed,
+│   │                             same GUID added to each holding family, values written back; refuses when anything is checked out).
 │   └── CollectionStore.cs        Revit side: owners / targets (category, type vs instance, family regex), TargetIndex (resolver input),
 │                                 Read/WriteMembers (slots or list), Read/WriteOverrides, EnsureParameters (locked Perseus parameters, slots
 │                                 on demand, type binding when the collection lives on types). Names in use: ParameterNames.Recorded(

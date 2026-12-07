@@ -67,6 +67,16 @@ try {
     # Clear the changes file - Claude will repopulate it next session
     [System.IO.File]::WriteAllText($changesFile, "", [System.Text.Encoding]::UTF8)
     Write-Host "[build-commit] Committed and pushed v$version. Changes log cleared."
+
+    # Stable builds go to the IT release repo (Cox-Architecture/ProjectPerseus): source, installer script,
+    # manifests + the stable installer, and an entry in its README change register. Skipped with a message
+    # on machines without a clone of it (see publish-release.ps1 / <ReleaseRepo> in machine.props).
+    if ($channel -eq "STABLE") {
+        & powershell -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $RepoRoot "publish-release.ps1") -RepoRoot $RepoRoot
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[build-commit] publish-release.ps1 failed - fix it, then run .\publish-release.ps1 by hand."
+        }
+    }
 }
 finally {
     Remove-Item $msgFile -Force -ErrorAction SilentlyContinue

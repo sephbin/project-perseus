@@ -31,7 +31,7 @@ in. To enable them, add this to that machine's `.claude/settings.local.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -File \"$CLAUDE_PROJECT_DIR\\.claude\\build-hook.ps1\"",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$env:CLAUDE_PROJECT_DIR\\.claude\\build-hook.ps1\"",
             "shell": "powershell",
             "timeout": 120,
             "statusMessage": "Building ProjectPerseus..."
@@ -44,7 +44,7 @@ in. To enable them, add this to that machine's `.claude/settings.local.json`:
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -File \"$CLAUDE_PROJECT_DIR\\.claude\\commit-hook.ps1\"",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$env:CLAUDE_PROJECT_DIR\\.claude\\commit-hook.ps1\"",
             "shell": "powershell",
             "timeout": 60,
             "statusMessage": "Committing plugin changes..."
@@ -56,7 +56,7 @@ in. To enable them, add this to that machine's `.claude/settings.local.json`:
 }
 ```
 
-`$CLAUDE_PROJECT_DIR` is substituted by Claude Code with this checkout's root, so the
+`$env:CLAUDE_PROJECT_DIR` (the hook runs in PowerShell, so the `env:` prefix is required - a bare `$CLAUDE_PROJECT_DIR` is an empty PowerShell variable) is this checkout's root, so the
 same snippet is correct on every machine. `commit-hook.ps1` builds with `Debug 2026` by
 default; set the `PERSEUS_HOOK_CONFIG` environment variable to use a different one.
 
@@ -66,7 +66,7 @@ which is used for debugging rather than producing release builds.
 ## Writing a new hook or script here
 
 Never paste an absolute path. Use `Split-Path -Parent $PSScriptRoot` in a script and
-`$CLAUDE_PROJECT_DIR` in a hook command. If something genuinely cannot be derived — a
+`$env:CLAUDE_PROJECT_DIR` in a hook command. If something genuinely cannot be derived — a
 tool's install location — read it from `machine.props` and fall back to a default.
 
 ## Plugin runtime settings are already per-machine

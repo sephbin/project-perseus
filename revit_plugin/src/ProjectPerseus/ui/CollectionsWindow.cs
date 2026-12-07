@@ -99,6 +99,7 @@ namespace ProjectPerseus.ui
         private readonly StackPanel _filterRules;
         private readonly CheckBox _hideUsed;
         private readonly TextBlock _targetCount;
+        private readonly Button _moveToFamilies;
         private readonly DispatcherTimer _filterSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
 
         private readonly DispatcherTimer _previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
@@ -168,6 +169,14 @@ namespace ProjectPerseus.ui
             var refresh = IconButton(Mdl2.Refresh, "Refresh", "Reload the collections from the server and re-read the model", (s, e) => Refresh());
             DockPanel.SetDock(refresh, Dock.Right);
             top.Children.Add(refresh);
+            _moveToFamilies = MakeButton("Move into families…",
+                "The collection keeps its members in the families, but this model still has them in a project parameter. " +
+                "Move the parameter and its values into the sign families (each family is edited and loaded back).",
+                (s, e) => MoveToFamilies());
+            _moveToFamilies.Visibility = Visibility.Collapsed;
+            _moveToFamilies.Foreground = WarnBrush;
+            DockPanel.SetDock(_moveToFamilies, Dock.Right);
+            top.Children.Add(_moveToFamilies);
             var lbl = new TextBlock { Text = "Collection", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontWeight = FontWeights.SemiBold };
             DockPanel.SetDock(lbl, Dock.Left);
             top.Children.Add(lbl);
@@ -478,6 +487,41 @@ namespace ProjectPerseus.ui
             OwnershipUiEvent.Run(app => { if (Instance == this) LoadCollection(app.ActiveUIDocument?.Document, c, null); });
         }
 
+        /// <summary>One-off move of this model's members project parameter into the owners' families (FamilyParameters).</summary>
+        private void MoveToFamilies()
+        {
+            var c = _c;
+            if (c == null) return;
+            if (IsDirty && !Confirm("Moving throws away the changes not applied yet. Continue?")) return;
+            if (!Confirm($"Move '{_membersName}' from a project parameter into the families of the {(c.OnType ? "types" : "elements")} holding members?\n\n" +
+                         "• The current values are saved to a backup file first.\n" +
+                         "• The project parameter is removed, the parameter (same GUID, so tags and schedules keep working) is added to " +
+                         "each family holding members, and the family is loaded back.\n" +
+                         "• The values are then written back onto the family types.\n\n" +
+                         "Nothing changes if any of those families or types is checked out by someone else. Sync afterwards so others get " +
+                         "the reloaded families. Check schedules that list this parameter afterwards.")) return;
+            Status("Moving the parameter into the families…");
+            OwnershipUiEvent.Run(app =>
+            {
+                try
+                {
+                    if (Instance != this || !DocOk(app)) return;
+                    string err = FamilyParameters.MoveToFamilies(_doc, c, out var r);
+                    LoadCollection(_doc, c, _owner?.Id);
+                    if (err != null) { Status(err, true); return; }
+                    string msg = $"Moved into {r.Families} famil{(r.Families == 1 ? "y" : "ies")}; {r.Values} value(s) on {r.Elements} " +
+                                 $"element(s) restored. Backup: {r.Backup}";
+                    if (r.Problems.Count > 0) msg += $"\n{r.Problems.Count} problem(s): {string.Join("; ", r.Problems.Take(3))}. The values are in the backup.";
+                    Status(msg, r.Problems.Count > 0);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"[Collections] move to families: {ex.Message}");
+                    Status("Couldn't move: " + ex.Message, true);
+                }
+            });
+        }
+
         private void LoadCollection(ARDB.Document doc, CollectionDto c, long? keepOwner)
         {
             _c = c;
@@ -543,8 +587,11 @@ namespace ProjectPerseus.ui
                              .ThenBy(o => o.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
             string where = c.OnType ? "types" : "placed elements";
+            bool projectBound = FamilyParameters.ProjectBound(doc, c, _membersName).Count > 0;
+            _moveToFamilies.Visibility = c.InFamily && projectBound ? Visibility.Visible : Visibility.Collapsed;
+            string storedIn = projectBound ? "project parameter" : c.InFamily ? "in the families" : "project parameter";
             _collectionInfo.Text = $"{_owners.Count} owner {where} · {_targets.Count} allowed members · " +
-                                   (c.UsesSlots ? $"slots '{_membersName}'" : $"list '{_membersName}'") +
+                                   (c.UsesSlots ? $"slots '{_membersName}'" : $"list '{_membersName}'") + $" ({storedIn})" +
                                    (c.HasOverrides ? $" · overrides '{_overrideName}'" : " · no overrides") +
                                    (string.IsNullOrWhiteSpace(c.Description) ? "" : " — " + c.Description);
             FillOwners();
@@ -1608,7 +1655,9 @@ namespace ProjectPerseus.ui
                 needParams = overrides.Keys.Any(id => doc.GetElement(RevitExtensions.CreateId(id))?.LookupParameter(_overrideName) == null);
             if (needParams)
             {
-                CollectionStore.EnsureParameters(doc, c, members.Count);
+                // Members in the family: may edit the owner's family and load it back (first member of a family / more slots).
+                string perr = CollectionStore.EnsureParameters(doc, c, members.Count, ownerEl);
+                if (perr != null) return "Couldn't apply: " + perr;
                 _membersName = CollectionStore.MembersName(doc, c);
                 _overrideName = CollectionStore.OverrideName(doc, c);
             }

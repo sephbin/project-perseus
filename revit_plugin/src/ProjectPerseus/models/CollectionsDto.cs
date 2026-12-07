@@ -33,6 +33,9 @@ namespace ProjectPerseus.models
         [JsonProperty("owner_family")] public string OwnerFamily { get; set; } = "";
         [JsonProperty("storage")] public string Storage { get; set; } = "slots";
         [JsonProperty("members_parameter")] public string MembersParameter { get; set; } = "";
+        /// <summary>"family" (default): the members parameter is added to the owners' families (collections/FamilyParameters),
+        /// so the member lists travel with the family; "project": a project parameter, as before.</summary>
+        [JsonProperty("members_in")] public string MembersIn { get; set; } = "family";
         [JsonProperty("target_categories")] public List<string> TargetCategories { get; set; } = new List<string>();
         [JsonProperty("target_kind")] public string TargetKind { get; set; } = "type";
         [JsonProperty("override_parameter")] public string OverrideParameter { get; set; } = "";
@@ -44,6 +47,7 @@ namespace ProjectPerseus.models
         [JsonProperty("lists")] public List<CollectionListDto> Lists { get; set; } = new List<CollectionListDto>();
 
         [JsonIgnore] public bool OnType => LivesOn != "instance";
+        [JsonIgnore] public bool InFamily => MembersIn != "project";
         [JsonIgnore] public bool UsesSlots => Storage != "list";
         [JsonIgnore] public bool TargetsTypes => TargetKind != "instance";
         [JsonIgnore] public bool HasOverrides => !string.IsNullOrWhiteSpace(OverrideParameter);

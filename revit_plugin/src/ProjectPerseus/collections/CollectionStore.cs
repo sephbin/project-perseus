@@ -248,9 +248,14 @@ namespace ProjectPerseus.collections
         /// Makes sure the collection's parameters exist on its owner categories: members (type or instance parameter, as the
         /// collection lives; slots 1..slotCount) and the instance override parameter. Created ones are Perseus shared
         /// parameters, locked (only Perseus writes them); an existing parameter of the same name and kind is used as it is.
-        /// Outside a transaction. Returns how many were created / extended.
+        /// Outside a transaction (API context, not in DocumentChanged). Returns an error, or null.
+        ///
+        /// Members in the family (CollectionDto.InFamily, default): the members parameter(s) the owner lacks are added to the
+        /// OWNER'S family (FamilyParameters.AddToFamily: edit, add, load back), so only families that actually hold members are
+        /// touched. Falls back to a project parameter when the owner isn't a loadable family, and keeps using an existing
+        /// project parameter until it is moved (FamilyParameters.MoveToFamilies, Collections window).
         /// </summary>
-        internal static int EnsureParameters(Document doc, CollectionDto c, int slotCount)
+        internal static string EnsureParameters(Document doc, CollectionDto c, int slotCount, Element owner)
         {
             var cats = c.OwnerCategories != null && c.OwnerCategories.Count > 0
                 ? new HashSet<string>(c.OwnerCategories, StringComparer.OrdinalIgnoreCase)
@@ -258,6 +263,52 @@ namespace ProjectPerseus.collections
             string group = ParameterNames.Group(doc);
             string members = MembersName(doc, c);
             var reqs = new List<SharedParameterManager.Requirement>();
+            string error = null;
+            Family family = c.InFamily && owner != null ? FamilyParameters.FamilyOf(owner) : null;
+            if (family != null && FamilyParameters.ProjectBound(doc, c, members).Count == 0)
+            {
+                var names = c.UsesSlots
+                    ? Enumerable.Range(1, Math.Max(1, slotCount)).Select(n => ReferenceCodec.SlotName(members, n)).ToList()
+                    : new List<string> { members };
+                var missing = names.Where(n => owner.LookupParameter(n) == null).Select(n => (n, (Guid?)null)).ToList();
+                if (missing.Count > 0)
+                {
+                    error = FamilyParameters.AddToFamily(doc, family, missing, !c.OnType, group, out int added);
+                    if (error == null && added > 0 && ParameterNames.Recorded(doc, MembersKey(c)) == null)
+                    {
+                        using (var tx = new Transaction(doc, "Perseus: Record parameter name"))
+                        {
+                            tx.Start();
+                            ParameterNameRecords.Add(doc, new[] { new KeyValuePair<string, string>(MembersKey(c), members) }, Environment.UserName);
+                            tx.Commit();
+                        }
+                    }
+                }
+            }
+            else if (!c.InFamily || owner == null || FamilyParameters.ProjectBound(doc, c, members).Count > 0 || LogFallback(c, owner))
+            {
+                AddMemberRequirements(reqs, c, members, slotCount, cats, group);
+            }
+            string over = OverrideName(doc, c);
+            if (over != null)
+                reqs.Add(new SharedParameterManager.Requirement
+                {
+                    Name = over, Key = OverridesKey(c), Categories = cats, Group = group, ReadOnly = true, TypeBinding = false,
+                });
+            int n2 = reqs.Count == 0 ? 0 : SharedParameterManager.EnsureParameters(doc, reqs);
+            if (n2 > 0) Log.Info($"[CollectionStore] {c.Name}: {n2} parameter(s) created / extended ({string.Join(", ", reqs.Select(r => r.Name))}).");
+            return error;
+        }
+
+        private static bool LogFallback(CollectionDto c, Element owner)
+        {
+            Log.Info($"[CollectionStore] {c.Name}: {NameOf(owner)} isn't a loadable family; its members go in a project parameter.");
+            return true;
+        }
+
+        private static void AddMemberRequirements(List<SharedParameterManager.Requirement> reqs, CollectionDto c, string members, int slotCount,
+                                                  HashSet<string> cats, string group)
+        {
             if (c.UsesSlots)
             {
                 for (int n = 1; n <= Math.Max(1, slotCount); n++)
@@ -274,15 +325,6 @@ namespace ProjectPerseus.collections
                     Name = members, Key = MembersKey(c), Categories = cats, Group = group, ReadOnly = true, TypeBinding = c.OnType,
                 });
             }
-            string over = OverrideName(doc, c);
-            if (over != null)
-                reqs.Add(new SharedParameterManager.Requirement
-                {
-                    Name = over, Key = OverridesKey(c), Categories = cats, Group = group, ReadOnly = true, TypeBinding = false,
-                });
-            int n2 = SharedParameterManager.EnsureParameters(doc, reqs);
-            if (n2 > 0) Log.Info($"[CollectionStore] {c.Name}: {n2} parameter(s) created / extended ({string.Join(", ", reqs.Select(r => r.Name))}).");
-            return n2;
         }
     }
 }

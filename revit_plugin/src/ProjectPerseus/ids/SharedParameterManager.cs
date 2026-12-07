@@ -41,7 +41,7 @@ namespace ProjectPerseus.ids
         }
 
 #if REVIT2024_OR_GREATER
-        private static ForgeTypeId GroupFor(string key)
+        internal static ForgeTypeId GroupFor(string key)
         {
             switch ((key ?? "").ToLowerInvariant())
             {
@@ -61,7 +61,7 @@ namespace ProjectPerseus.ids
             }
         }
 #else
-        private static BuiltInParameterGroup GroupFor(string key)
+        internal static BuiltInParameterGroup GroupFor(string key)
         {
             switch ((key ?? "").ToLowerInvariant())
             {
@@ -138,6 +138,19 @@ namespace ProjectPerseus.ids
                 catch (Exception ex) { Log.Warn($"[SharedParameterManager] Could not restore shared parameter file path: {ex.Message}"); }
             }
         }
+
+        /// <summary>
+        /// Runs body with the Perseus shared parameter file open. def(name, guid) = the file's text definition: guid null =
+        /// Perseus's own locked parameter of that name; otherwise the definition carrying that GUID (Perseus's locked /
+        /// unlocked one, or an adopted one). Used to add Perseus parameters to families (collections/FamilyParameters).
+        /// </summary>
+        internal static T WithDefinitions<T>(Document doc, Func<Func<string, Guid?, ExternalDefinition>, T> body) =>
+            WithPerseusFile(doc, file => body((name, guid) =>
+            {
+                if (guid == null || guid.Value == GuidFor(name, true)) return (ExternalDefinition)DefinitionFor(file, name, true);
+                if (guid.Value == GuidFor(name, false)) return (ExternalDefinition)DefinitionFor(file, name, false);
+                return AdoptedDefinition(file, name, guid.Value, SpecTypeId.String.Text);
+            }));
 
         /// <summary>A rule parameter whose lock state differs from the rule's (only Perseus's own parameters).</summary>
         internal class LockMismatch
@@ -397,17 +410,20 @@ namespace ProjectPerseus.ids
 
         // The Perseus file's definition carrying an existing shared parameter's GUID, so binding it binds THAT parameter.
         private const string AdoptedGroupName = "Perseus adopted";
-        private static Definition AdoptedDefinition(DefinitionFile file, SharedParameterElement spe)
+        private static Definition AdoptedDefinition(DefinitionFile file, SharedParameterElement spe) =>
+            AdoptedDefinition(file, spe.Name, spe.GuidValue, spe.GetDefinition().GetDataType());
+
+        private static ExternalDefinition AdoptedDefinition(DefinitionFile file, string name, Guid guid, ForgeTypeId dataType)
         {
             DefinitionGroup group = file.Groups.get_Item(AdoptedGroupName) ?? file.Groups.Create(AdoptedGroupName);
             foreach (Definition d in group.Definitions)
-                if (d is ExternalDefinition ed && ed.GUID == spe.GuidValue) return ed;
+                if (d is ExternalDefinition ed && ed.GUID == guid) return ed;
             foreach (DefinitionGroup other in file.Groups)
                 foreach (Definition d in other.Definitions)
-                    if (d is ExternalDefinition ed && ed.GUID == spe.GuidValue) return ed;
-            if (group.Definitions.get_Item(spe.Name) != null)
-                throw new InvalidOperationException($"The Perseus shared parameter file already holds another '{spe.Name}' in '{AdoptedGroupName}'.");
-            return group.Definitions.Create(new ExternalDefinitionCreationOptions(spe.Name, spe.GetDefinition().GetDataType()) { GUID = spe.GuidValue, Visible = true });
+                    if (d is ExternalDefinition ed && ed.GUID == guid) return ed;
+            if (group.Definitions.get_Item(name) != null)
+                throw new InvalidOperationException($"The Perseus shared parameter file already holds another '{name}' in '{AdoptedGroupName}'.");
+            return (ExternalDefinition)group.Definitions.Create(new ExternalDefinitionCreationOptions(name, dataType) { GUID = guid, Visible = true });
         }
 
         /// <summary>

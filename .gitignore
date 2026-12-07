@@ -2,6 +2,8 @@
 
 # Claude session change log — read by build-commit.ps1 for commit messages, never committed itself
 .claude_changes.md
+# Optional summary for the next stable release's change register entry (publish-release.ps1 clears it)
+.release_notes.md
 
 # ── Per-machine, never shared between computers ────────────────────────────────
 # This repo is cloned on more than one PC (different drives, different tool

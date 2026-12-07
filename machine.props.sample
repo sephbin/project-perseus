@@ -33,5 +33,10 @@
          only for debugging, where you do not want to produce release versions). -->
     <!-- <SkipBumpVersion>true</SkipBumpVersion> -->
 
+    <!-- Clone of the IT release repo (Cox-Architecture/ProjectPerseus) that stable builds
+         (x.y.z.0) are published to by publish-release.ps1. Default: ..\ProjectPerseus next
+         to this repo. When it does not exist, publishing is skipped with a message. -->
+    <!-- <ReleaseRepo>D:\repos\ProjectPerseus</ReleaseRepo> -->
+
   </PropertyGroup>
 </Project>
