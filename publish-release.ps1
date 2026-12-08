@@ -61,6 +61,9 @@ elseif ($Matches[4] -ne '0') {
 $tag = "v$version"
 
 # --- Release repo location (per machine) ----------------------------------------------------------------
+# build-commit passes RepoRoot as "...\src\ProjectPerseusTests\..\..\.." (unresolved); Split-Path on that pointed the
+# default ..\ProjectPerseus at the wrong folder. Resolve it first.
+$RepoRoot = (Resolve-Path $RepoRoot).Path.TrimEnd('\')
 if (-not $ReleaseRepo) {
     $props = Join-Path $RepoRoot 'machine.props'
     if (Test-Path $props) {
