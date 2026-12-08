@@ -24,8 +24,8 @@ namespace ProjectPerseus.util
     ///   {% if Element.Width > 900 %}W{% elif ... %}..{% else %}..{% endif %}, {% for %}..{% endfor %}, {% set x = .. %},
     ///   {# comment #}, filters {{ x | upper }}, {{ x | default('-') }}, {{ x | replace('a', 'b') }}, lower, title, trim,
     ///   length, int, float, round(n), plus Liquid's own (upcase, append, slice...).
-    ///   Fallbacks: {{ Host.ToRoom.Name | WayfindsRoom.Name }} = the first with a value (a pipe into a path, the Perseus
-    ///   {A|B} spelling, reads as | default(path)).
+    ///   Fallbacks: {{ Host.ToRoom.Name ?? WayfindsRoom.Name ?? '-' }} = the first with a value (= | default(...); the
+    ///   single-brace {A|B} spelling is a filter here, not a fallback).
     /// A missing object or parameter renders as nothing. Numbers (length, area, integers) are numbers, so comparisons work.
     ///
     /// Authored relationships (graph/, GRAPH_PLAN.md) by their template names: one end = an object ({{ ServesRoom.Number }},
@@ -150,16 +150,14 @@ namespace ProjectPerseus.util
         private static readonly Regex Tag = new Regex(@"(\{\{-?|\{%-?)(.*?)(-?\}\}|-?%\})", RegexOptions.Singleline);
         private static readonly Regex FilterCall = new Regex(@"\|\s*([A-Za-z_]\w*)\s*\(([^()]*)\)");
 
-        // A pipe into a path ({{ Host.ToRoom.Name | WayfindsRoom.Name }}): the Perseus fallback spelling {A|B} carried into a
-        // Jinja template. A dotted / indexed path is never a filter, so it reads as "| default: path" (first with a value).
-        // Scriban's own modules (string.upcase, array.size...) are filters and stay as they are; "||" (or) is left alone.
-        private static readonly Regex PathFallback = new Regex(
-            @"(?<!\|)\|(?!\|)(\s*)((?!(?:string|array|math|object|date|html|regex|timespan)\.)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^\]]*\])+)(?=\s*(?:\|(?!\|)|$))",
-            RegexOptions.CultureInvariant);
+        // Fallback operator: {{ Host.ToRoom.Name ?? WayfindsRoom.Name }} = the first with a value (missing or empty skipped),
+        // i.e. "| default: ...". "??" means nothing else in Jinja / Liquid; text in quotes is left alone.
+        private static readonly Regex Coalesce = new Regex(
+            @"(""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*')|\s*\?\?\s*", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// Jinja spellings -> Liquid: comments dropped, elif -> elsif, set -> assign, | f(a, b) -> | f: a, b,
-        /// | Some.Path -> | default: Some.Path (Perseus fallback).
+        /// a ?? b -> a | default: b.
         /// </summary>
         public static string ToLiquid(string jinja)
         {
@@ -174,7 +172,7 @@ namespace ProjectPerseus.util
                 }
                 body = FilterCall.Replace(body, f =>
                     f.Groups[2].Value.Trim().Length == 0 ? "| " + f.Groups[1].Value : "| " + f.Groups[1].Value + ": " + f.Groups[2].Value.Trim());
-                body = PathFallback.Replace(body, f => "|" + f.Groups[1].Value + "default: " + f.Groups[2].Value);
+                body = Coalesce.Replace(body, f => f.Groups[1].Success ? f.Value : " | default: ");
                 return m.Groups[1].Value + body + m.Groups[3].Value;
             });
         }

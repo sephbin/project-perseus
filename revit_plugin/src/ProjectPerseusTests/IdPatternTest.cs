@@ -231,12 +231,13 @@ namespace ProjectPerseusTests
             Assert.AreEqual("Level 01", Render("{{ Host.Level }}", "sign"));                      // an object prints its name
             Assert.AreEqual("Single Flush", Render("{{ Host }}", "sign"));
             Assert.AreEqual("Store", Render("{{ Host.ToRoom.Name | default(Host.FromRoom.Name) }}", "sign", hasToRoom: false));
-            // Perseus fallback spelling inside Jinja: a pipe into a path = default(path).
-            Assert.AreEqual("Store", Render("{{Host.ToRoom.Name | Host.FromRoom.Name}}", "sign", hasToRoom: false));
-            Assert.AreEqual("Office", Render("{{ Host.ToRoom.Name | Host.FromRoom.Name }}", "sign"));
-            Assert.AreEqual("Store", Render("{{ Host.ToRoom.Name | Host.Room.Name | Host.FromRoom.Name | upper | lower }}", "sign", hasToRoom: false));
-            Assert.AreEqual("{{ a | default: B.c }} {{ x | string.upcase }} {% if a || b.c %}",
-                JinjaTemplate.ToLiquid("{{ a | B.c }} {{ x | string.upcase }} {% if a || b.c %}"));
+            // Fallback operator ?? = default(...): first with a value.
+            Assert.AreEqual("Store", Render("{{Host.ToRoom.Name??Host.FromRoom.Name}}", "sign", hasToRoom: false));
+            Assert.AreEqual("Office", Render("{{ Host.ToRoom.Name ?? Host.FromRoom.Name }}", "sign"));
+            Assert.AreEqual("STORE", Render("{{ Host.ToRoom.Name ?? Host.Room.Name ?? Host.FromRoom.Name | upper }}", "sign", hasToRoom: false));
+            Assert.AreEqual("-", Render("{{ Host.Room.Name ?? '-' }}", "sign"));
+            Assert.AreEqual("{{ a | default: b.c }} {{ 'x ?? y' }} {{ x | upper }}",
+                JinjaTemplate.ToLiquid("{{ a ?? b.c }} {{ 'x ?? y' }} {{ x | upper }}"));
             Assert.AreEqual("none", Render("{% if Host.Room %}{{ Host.Room.Name }}{% else %}none{% endif %}", "sign"));
             Assert.AreEqual("", Render("{{ Host.Host.Name }}", "sign"));
             Assert.AreEqual("Level 01", Render("{{ Element.Level.Name }}", "door"));               // relation beats the "Level" parameter
