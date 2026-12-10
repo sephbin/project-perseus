@@ -272,6 +272,9 @@ namespace ProjectPerseus.sync
                             var connectedDeltas = ElementDelta.CreateListFromIds(referencedIds, revit.Document, docGuid);
                             filteredElementDeltaList.AddRange(connectedDeltas);
                         }
+                        // Collection members (e.g. a sign pack type's sign types) are stored as text, not ElementIds:
+                        // add them so the server has their parameters (django-perseus schedules).
+                        collections.CollectionMemberHarvest.AddMemberDeltas(filteredElementDeltaList, revit.Document, docGuid);
                     }
                 }
                 catch (Exception ex)

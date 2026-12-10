@@ -345,6 +345,9 @@ ProjectPerseus/
 │   │                             Holds only plain data (ids / UniqueIds) across LoadFamily: a reload invalidates Family / FamilySymbol
 │   │                             objects read before it. PendingBackup / RestoreBackup = window button refilling empty values from the
 │   │                             newest backup of an unfinished move.
+│   ├── CollectionMemberHarvest.cs NEW (2026-12-10). Sync upload (collectConnectedElements on): after the connected harvest,
+│   │                             adds every collection owner's member elements (stored as text, not ElementIds) as deltas, so
+│   │                             django-perseus has the member parameters (schedules: a sign pack's sign types). Read-only.
 │   └── CollectionStore.cs        Revit side: owners / targets (category, type vs instance, family regex), TargetIndex (resolver input),
 │                                 Read/WriteMembers (slots or list), Read/WriteOverrides, EnsureParameters (locked Perseus parameters, slots
 │                                 on demand, type binding when the collection lives on types). Names in use: ParameterNames.Recorded(
