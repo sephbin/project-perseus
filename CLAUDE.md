@@ -1044,7 +1044,8 @@ ProjectPerseus/
 │                                 Toggle(uidoc): flips IsEnabled + RefreshActiveView.
 │                                 CycleMode(uidoc): swaps BoundingBox ↔ Symbol + RefreshActiveView.
 ├── web/
-│   ├── ProjectPerseusWeb.cs      HTTP client for Django: SubmitElementPayload (pre-serialised, chunk progress) /
+│   ├── ProjectPerseusWeb.cs      HTTP client for Django: SubmitElementPayload (pre-serialised, ~10 MB chunks, 10 min timeout each,
+│   │                             throws UploadFailedException when a chunk fails; chunk progress) /
 │   │                             SubmitElementDeltas (HttpClient +
 │   │                             AuthService scheme) and SubmitElementState (legacy Token via
 │   │                             shared WebHelper with scheme="Token"). +GetViolations() (2026-08-24):

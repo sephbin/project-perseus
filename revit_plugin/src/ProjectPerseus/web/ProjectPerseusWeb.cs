@@ -42,10 +42,11 @@ namespace ProjectPerseus.web
 
         }
 
-        // Send as a single request if the serialized JSON is under this size (70 MB).
-        // When chunking is required, chunk size is derived from actual element density
-        // so each chunk targets ~90% of this limit.
-        private const int MaxSinglePayloadBytes = 70 * 1024 * 1024;
+        // Each request carries at most this much element JSON. Kept small (2026-12-10): a 56 MB single request from the work
+        // PC ran past the client timeout (upload over the VPN + server parse) and the upload silently failed.
+        private const int ChunkTargetBytes = 10 * 1024 * 1024;
+        // Per request; HttpClient's default (100 s) is too short for a large chunk on a slow link.
+        private static readonly TimeSpan ChunkTimeout = TimeSpan.FromMinutes(10);
 
         public void SubmitElementDeltas(IList<models.ElementDelta> elementDeltas, IList<long> deleted, Document doc, string batchId = null)
         {
@@ -56,7 +57,8 @@ namespace ProjectPerseus.web
         /// <summary>
         /// Posts pre-serialised elements (see ElementPayload) to the elements endpoint, split into chunks under the size
         /// limit by their actual JSON size. <paramref name="chunkProgress"/> is called with (chunks sent, total) after
-        /// each successful chunk. Deletions ride on the last chunk.
+        /// each successful chunk. Deletions ride on the last chunk. Throws UploadFailedException when a chunk is refused
+        /// or times out (callers report it; a silent return left the upload looking finished).
         /// </summary>
         internal void SubmitElementPayload(ElementPayload payload, IList<long> deleted, Document doc, string batchId = null,
                                            Action<int, int> chunkProgress = null)
@@ -65,8 +67,8 @@ namespace ProjectPerseus.web
             string scheme = ProjectPerseus.auth.AuthService.GetAuthSchemeSafely();
             if (string.IsNullOrEmpty(token))
             {
-                Log.Info("Sync aborted: User failed authentication.");
-                return;
+                Log.Warn("Sync aborted: User failed authentication.");
+                throw new UploadFailedException("Perseus could not sign you in.");
             }
 
             var docGuid = ModelGuidStorage.GetOrCreate(doc);
@@ -79,12 +81,12 @@ namespace ProjectPerseus.web
             string sourceState = RevitFacade.GetDocumentVersionGuid(doc).ToString();
 
             // Each chunk targets ~90% of the server limit, measured on the real JSON (no re-serialisation).
-            var chunks = payload.Chunks((long)(MaxSinglePayloadBytes * 0.9));
+            var chunks = payload.Chunks(ChunkTargetBytes);
             int totalChunks = chunks.Count;
             Log.Info($"[ProjectPerseusWeb] Payload: {payload.Elements.Count} elements, {payload.TotalChars / 1024} KB — " +
                      (totalChunks == 1 ? "single request." : $"{totalChunks} chunks."));
 
-            using (var client = new System.Net.Http.HttpClient())
+            using (var client = new System.Net.Http.HttpClient { Timeout = ChunkTimeout })
             {
                 client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(scheme, token);
                 PluginInfo.Apply(client);
@@ -108,8 +110,11 @@ namespace ProjectPerseus.web
                     };
                     string json = payload.Envelope(header, chunks[i].From, chunks[i].Count,
                                                    isLastChunk ? deleted : (IList<long>)new List<long>());
-                    if (!PostJson(client, json, i + 1, totalChunks))
-                        return;
+                    string error = PostJson(client, json, i + 1, totalChunks);
+                    if (error != null)
+                        throw new UploadFailedException(
+                            totalChunks == 1 ? error : $"part {i + 1} of {totalChunks}: {error}" +
+                            (i > 0 ? $" ({i} part(s) were sent)" : ""));
                     chunkProgress?.Invoke(i + 1, totalChunks);
                 }
             }
@@ -167,7 +172,8 @@ namespace ProjectPerseus.web
                 .ToList();
         }
 
-        private bool PostJson(System.Net.Http.HttpClient client, string json, int chunkNumber, int totalChunks)
+        /// <summary>Posts one chunk. Returns null on success, else what went wrong.</summary>
+        private string PostJson(System.Net.Http.HttpClient client, string json, int chunkNumber, int totalChunks)
         {
             var content = new System.Net.Http.StringContent(json, System.Text.Encoding.UTF8, "application/json");
             try
@@ -179,18 +185,30 @@ namespace ProjectPerseus.web
                 if (responseMessage.IsSuccessStatusCode)
                 {
                     Log.Info($"SubmitElementDeltas chunk {chunkNumber}/{totalChunks} success: {response}");
-                    return true;
+                    return null;
                 }
 
-                Log.Info($"SubmitElementDeltas chunk {chunkNumber}/{totalChunks} failed ({responseMessage.StatusCode}): {response}");
-                return false;
+                Log.Warn($"SubmitElementDeltas chunk {chunkNumber}/{totalChunks} failed ({responseMessage.StatusCode}): " +
+                         (response.Length > 500 ? response.Substring(0, 500) : response));
+                return $"the server answered {(int)responseMessage.StatusCode} {responseMessage.ReasonPhrase}";
+            }
+            catch (System.Threading.Tasks.TaskCanceledException)
+            {
+                Log.Warn($"SubmitElementDeltas chunk {chunkNumber}/{totalChunks}: no answer within {ChunkTimeout.TotalMinutes:0} min.");
+                return $"the server didn't answer within {ChunkTimeout.TotalMinutes:0} minutes";
             }
             catch (Exception ex)
             {
-                Log.Info($"SubmitElementDeltas chunk {chunkNumber}/{totalChunks} HTTP error: {ex.Message}");
-                return false;
+                Log.Warn($"SubmitElementDeltas chunk {chunkNumber}/{totalChunks} HTTP error: {ex.Message}");
+                return ex.GetBaseException().Message;
             }
         }
 
+    }
+
+    /// <summary>An element upload that did not reach the server (refused, timed out, not signed in).</summary>
+    public class UploadFailedException : Exception
+    {
+        public UploadFailedException(string message) : base(message) { }
     }
 }

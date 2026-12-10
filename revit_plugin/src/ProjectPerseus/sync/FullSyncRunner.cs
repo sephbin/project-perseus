@@ -378,7 +378,14 @@ namespace ProjectPerseus.sync
                 Log.Info("End Watch");
                 Log.Info($"Full Upload completed in {watch.Elapsed:hh\\:mm\\:ss}");
             }
-            catch (Exception ex) { Log.Info(ex.ToString()); }
+            catch (Exception ex)
+            {
+                // Callers report it (PerformFullUploadCommand dialog, SyncOrchestrator toast); swallowing it here made a
+                // failed upload look finished.
+                Log.Warn($"Full Upload failed: {ex.Message}");
+                Log.Info(ex.ToString());
+                throw;
+            }
         }
 
         public static void PerformFullSyncToFile(RevitFacade revit, string outputDir, IList<string> categories, bool collectConnectedElements)

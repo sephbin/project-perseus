@@ -31,7 +31,16 @@ namespace ProjectPerseus.commands
                 string batchId = Guid.NewGuid().ToString();
                 Log.Info($"PerformFullUploadCommand SyncBatch: {batchId}");
 
-                FullSyncRunner.PerformFullSync(revit, batchId);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                string failure = null;
+                try
+                {
+                    FullSyncRunner.PerformFullSync(revit, batchId);
+                }
+                catch (Exception ex)
+                {
+                    failure = ex.Message;
+                }
 
                 try
                 {
@@ -46,12 +55,20 @@ namespace ProjectPerseus.commands
                     Log.Warn($"batchClose call failed (non-fatal): {ex.Message}");
                 }
 
+                if (failure != null)
+                {
+                    SyncProgressReporter.Failed("Full upload to Perseus failed: " + failure);
+                    TaskDialog.Show("Perseus", "Full upload failed: " + failure + "\n\nThe details are in the Perseus log. Try again; if it keeps failing, use Package Logs and send them.");
+                    return Result.Failed;
+                }
+                SyncProgressReporter.Done($"Full upload sent to Perseus ({watch.Elapsed.TotalSeconds:0} s).");
                 TaskDialog.Show("Perseus", "Full upload complete.");
                 return Result.Succeeded;
             }
             catch (Exception ex)
             {
-                Log.Info($"Manual Full Sync failed: {ex.Message}");
+                ui.SyncStatusToast.Hide();
+                Log.Warn($"Manual Full Sync failed: {ex.Message}");
                 message = ex.Message;
                 return Result.Failed;
             }
