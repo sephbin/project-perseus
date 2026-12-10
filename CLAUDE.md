@@ -98,7 +98,9 @@ which mirrors an allowlist of tracked files (revit_plugin/src without CLAUDE.md 
 Json120r3/Bin/net45, LICENSE, machine.props.sample) + installer/Install_ProjectPerseus_x.y.z.exe into the
 Cox-Architecture/ProjectPerseus clone (<ReleaseRepo> in machine.props, default ..\ProjectPerseus; skipped if absent),
 adds a change register entry to its README (SHA-256, source commit, .release_notes.md summary if any, every "- " change
-line from commits since the previous STABLE build), commits, tags vX.Y.Z and pushes. No Django / tools / plans / dev
+line from commits since the previous STABLE build, grouped by Perseus function by release-register.ps1: section names =
+the README's Functions table; file names map to sections via their plugin folder; write .release_notes.md as a short
+Highlights list, one bullet per function), commits, tags vX.Y.Z and pushes. No Django / tools / plans / dev
 scripts go there. Refuses if that repo has uncommitted changes; -DryRun lists everything; re-run by hand if it fails.
 
 GitCommit calls build-commit.ps1 which reads .claude_changes.md from the repo root, uses its

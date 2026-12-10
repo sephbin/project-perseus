@@ -15,7 +15,8 @@
 # The release repo is a MIRROR: files the new release doesn't have are deleted (README.md is kept). Its
 # README.md holds the change register: one entry per version, newest first, with the installer's SHA-256,
 # the source commit, an optional summary (.release_notes.md in this repo's root, cleared after a publish)
-# and every change line from the dev commits since the previous stable release.
+# and every change line from the dev commits since the previous stable release, grouped by Perseus function
+# (release-register.ps1). Write .release_notes.md as a short "Highlights" list, one bullet per function.
 
 param(
     [string]$RepoRoot = $PSScriptRoot,
@@ -30,6 +31,8 @@ $ErrorActionPreference = 'Continue'   # 'Stop' turns git's stderr into terminati
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
 function Say($msg) { Write-Host "[publish-release] $msg" }
+
+. (Join-Path $PSScriptRoot 'release-register.ps1')   # Format-RegisterChanges: change lines grouped by function
 
 # --- What goes to IT: tracked files under these paths (bin/obj are never tracked) -------------------------
 $include = @(
@@ -134,6 +137,7 @@ if ($prev) {
         Where-Object { $_ -match '^- \S' -and -not $seen.ContainsKey($_) } |
         ForEach-Object { $seen[$_] = 1; $_ }
 }
+Initialize-RegisterFileMap $RepoRoot
 $notesFile = Join-Path $RepoRoot '.release_notes.md'
 $notes = if (Test-Path $notesFile) { ([System.IO.File]::ReadAllText($notesFile)).Trim() } else { '' }
 
@@ -156,11 +160,10 @@ if (-not $prev) {
 } elseif ($changes.Count -eq 0) {
     [void]$entry.AppendLine("No recorded changes since $prevVersion.")
 } else {
-    [void]$entry.AppendLine("<details><summary>All changes since $prevVersion ($($changes.Count))</summary>")
+    # Grouped by Perseus function (release-register.ps1; section names = the README's Functions table).
+    [void]$entry.AppendLine("All changes since $prevVersion ($($changes.Count)), grouped by function:")
     [void]$entry.AppendLine('')
-    foreach ($c in $changes) { [void]$entry.AppendLine($c) }
-    [void]$entry.AppendLine('')
-    [void]$entry.AppendLine('</details>')
+    [void]$entry.AppendLine((Format-RegisterChanges $changes))
 }
 [void]$entry.AppendLine('')
 $entryText = $entry.ToString()
@@ -217,13 +220,35 @@ if (Test-Path $readmePath) {
     $readme = [System.IO.File]::ReadAllText($readmePath)
 } else {
     $readme = @"
-# Project Perseus - release repository
+# Project Perseus
 
-Stable releases of **Project Perseus**, the Cox Architecture Revit add-in that sends model data to the
-Perseus web app when users Sync with Central. This repository receives only stable builds and is what IT
-reviews before deploying to staff. Development happens elsewhere; every file here is copied automatically
-from the development repository when a stable version is built, and this README's change register is
-updated at the same time.
+Project Perseus is a Revit add-in (Revit 2021-2027) that connects Revit models to the Perseus web app. When a user
+runs Sync with Central, Perseus works out which elements changed and sends their data to the web app; it also queues
+users who sync the same central model at the same time. Alongside that, it adds tools to Revit that use the same server
+configuration: parameters filled in by rules, collections and relationships between elements, on-screen markers,
+rule violation checks and consultant model comparison.
+
+## Functions
+
+The change register below is grouped by these functions.
+
+| Function | What it does |
+|---|---|
+| Sync with Central | Queues users syncing the same central model, uploads the elements that changed (a full upload when there is no baseline yet) and applies edits made in the web app. |
+| Auto Parameters | Fills parameters from rules set on the server: unique numbered IDs, and values copied or computed from related elements (templates). |
+| Reference collections | An owner element holds an ordered list of member elements (for example a sign pack and its signs), with values overridable per instance. |
+| Graph (relationships) | Shows and edits relationships between elements: Revit's own (room, host, level, type...) and relationship types configured on the server. |
+| Parameter markers and overlays | Rings, icons and labels drawn around elements by parameter value, with a clickable legend; status-bar switches for all Perseus overlays. |
+| Violations and Project Rules | Detects protected actions (deleting protected elements, ungrouping, unpinning, unloading links...) and reports them to the web app; Project Rules edits the settings. |
+| Federator (link changes, family mapping, Link Sync) | Compares versions of linked consultant models, reviews the changes, maps consultant families to our own and keeps them in step. |
+| Ownership | Who has which elements and worksets checked out; status-bar count of your own. |
+| Parameter naming | The naming convention for the parameters Perseus creates, and renaming existing ones to match. |
+| Key schedules | Imports key schedule rows from Excel with filter rules. |
+| Setup, sign-in and Perseus Web | Server settings, sign-in (Entra ID, server accounts or none), browser authorisation for editing server settings, the Perseus Web button. |
+| Logging and diagnostics | Session log files, Package Logs (logs, Revit journals and crash events in one zip), feature switches for testing. |
+
+Changes that belong to no single function are listed under Stability and performance, Build, installer and release,
+or Developer notes.
 
 $curStart
 $curEnd
