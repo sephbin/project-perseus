@@ -161,8 +161,13 @@ namespace ProjectPerseus.models
                     if (rawElem is ARDB.FamilyInstance fi)
                     {
                         // Host is not phase-dependent — no try/catch needed.
+                        // Revit's own "Host Id" parameter is -1 for face-based families placed on another element (a sign
+                        // on a door face) while FamilyInstance.Host is that element: send one "Host Id", the real host.
                         if (fi.Host != null)
+                        {
+                            paramList.RemoveAll(p => p.Name == "Host Id");
                             paramList.Add(new Parameter<long>("Host Id", fi.Host.Id.GetIdValue(), "ElementId", null, "synthetic"));
+                        }
 
                         // FromRoom / ToRoom / Room throw InvalidOperationException when the
                         // element does not exist in the active phase. Catch per-property so
