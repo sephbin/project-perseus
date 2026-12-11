@@ -301,11 +301,20 @@ namespace ProjectPerseus.sync
                     if (d.Element != null) ghostCandidates.Remove(d.Element.Id.ToString());
                 }
 
+                // Only ids that no longer exist in the model are deletions. Types, categories and worksets uploaded by an
+                // earlier sync (as connected elements) but not in this payload still exist: sending them made the server
+                // mark ~3000 live elements deleted on every full upload (slow delete tasks clogging its queue).
                 var ghostIds = new List<long>();
+                int stillInModel = 0;
+                var rdoc = revit.Document;
                 foreach (var id in ghostCandidates)
                 {
-                    if (long.TryParse(id, out var parsed)) ghostIds.Add(parsed);
+                    if (!long.TryParse(id, out var parsed)) continue;
+                    if (StillInModel(rdoc, parsed)) { stillInModel++; continue; }
+                    ghostIds.Add(parsed);
                 }
+                if (stillInModel > 0)
+                    Log.Info($"PerformFullSync: {stillInModel} id(s) not in this payload but still in the model (types / categories / worksets): not deleted.");
                 Log.Info($"PerformFullSync: {ghostIds.Count} ghost ids (in Django, not in current Revit model).");
 
                 var payload = ElementPayload.Build(filteredElementDeltaList, "full", SyncProgressReporter.Collecting);
@@ -386,6 +395,25 @@ namespace ProjectPerseus.sync
                 Log.Info(ex.ToString());
                 throw;
             }
+        }
+
+        /// <summary>True when a server element id still names something in the model: an element (types included), a
+        /// category (negative ids) or a user workset (WORKSET-... entries use the workset number as their element id).</summary>
+        private static bool StillInModel(Document doc, long id)
+        {
+            try
+            {
+                if (doc.GetElement(RevitExtensions.CreateId(id)) != null) return true;
+                if (id < 0 && Category.GetCategory(doc, RevitExtensions.CreateId(id)) != null) return true;
+                if (doc.IsWorkshared && id > 0 && id <= int.MaxValue
+                    && doc.GetWorksetTable().GetWorkset(new WorksetId((int)id)) != null) return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Info($"PerformFullSync: StillInModel({id}): {ex.Message}");
+                return true;   // unsure: keep it rather than mark a live element deleted
+            }
+            return false;
         }
 
         public static void PerformFullSyncToFile(RevitFacade revit, string outputDir, IList<string> categories, bool collectConnectedElements)
