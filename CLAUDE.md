@@ -499,6 +499,9 @@ ProjectPerseus/
 │   │                             Despite the name it is the general "run in an API context" event for modeless UI: MarkerSetsWindow
 │   │                             uses it for model reads too.
 │   ├── AssignIdsEvent.cs         NEW. IExternalEventHandler; calls IdAutoAssignController.ProcessPending.
+│   ├── KeyScheduleImportEvent.cs NEW (2026-12-15). onSync key schedule import outside the sync event: SyncOrchestrator cancels the
+│   │                             sync when sync/KeyScheduleAutoImporter.NeedsSyncImport (Excel changed), this imports, then re-syncs
+│   │                             via DeferredSyncEvent (IsResyncAfterKeyImport skips the check once). Was in the sync event: froze 8 min.
 │   ├── PresencePoller.cs         Static heartbeat sending /syncboat/api/v2/source/<guid>/heartbeat/
 │   │                             every 60 s. AddSource/RemoveSource from OnDocumentOpened/Closing.
 │   ├── ViolationPoller.cs        NEW (2026-08-24). Static heartbeat poller (mirrors PresencePoller).

@@ -106,8 +106,50 @@ namespace ProjectPerseus.sync
             }
         }
 
-        // Called from SyncOrchestrator after a successful sync for the document that synced.
-        public static void HandleSync(Document doc)
+        // A file that could not be read (locked by Excel / OneDrive, sheet missing) isn't retried before every sync:
+        // each retry cancels and restarts the sync. Same file stamp = skipped until it changes or this time passes.
+        private static readonly Dictionary<string, ((DateTime WriteUtc, long Size) Stamp, DateTime Until)> _failed =
+            new Dictionary<string, ((DateTime, long), DateTime)>(StringComparer.OrdinalIgnoreCase);
+        private static readonly TimeSpan RetryFailedImportAfter = TimeSpan.FromMinutes(30);
+
+        /// <summary>
+        /// Pre-sync check (DocumentSynchronizingWithCentral, UI thread): true when this model imports key schedules on
+        /// sync and an Excel file changed since it was last imported. Cheap: cached trigger list (never fetched here),
+        /// the schedule configs in the model's plugin data and a file stamp each. The import itself must not run in
+        /// the sync event (it writes the model: a first import of 581 rows held a sync 8 minutes, 2026-12-15), so the
+        /// caller cancels the sync, runs RunSyncImport from an ExternalEvent and re-syncs.
+        /// </summary>
+        public static bool NeedsSyncImport(Document doc)
+        {
+            try
+            {
+                if (!TryCached(DocKey(doc), out List<string> triggers) ||
+                    !triggers.Any(t => string.Equals(t, TriggerOnSync, StringComparison.OrdinalIgnoreCase)))
+                    return false;
+
+                foreach (var cfg in new KeyScheduleService().LoadConfig(doc))
+                {
+                    if (string.IsNullOrEmpty(cfg.ExcelFilePath)) continue;
+                    string path = Environment.ExpandEnvironmentVariables(cfg.ExcelFilePath);
+                    if (!File.Exists(path)) continue;
+                    var info = new FileInfo(path);
+                    var stamp = (info.LastWriteTimeUtc, info.Length);
+                    string stampKey = DocKey(doc) + "|" + cfg.RevitScheduleName;
+                    if (_imported.TryGetValue(stampKey, out var last) && last == stamp) continue;
+                    if (_failed.TryGetValue(stampKey, out var failed) && failed.Stamp == stamp && DateTime.UtcNow < failed.Until) continue;
+                    Log.Info($"[KeyScheduleAutoImporter] '{cfg.RevitScheduleName}': Excel changed since the last import — importing before the sync");
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"[KeyScheduleAutoImporter] pre-sync check for '{doc.Title}': {ex.Message}");
+            }
+            return false;
+        }
+
+        /// <summary>The onSync import, run from queue/KeyScheduleImportEvent (an API context outside the sync event).</summary>
+        public static void RunSyncImport(Document doc)
         {
             Log.Info($"[KeyScheduleAutoImporter] onSync trigger — '{doc.Title}'");
             RunForDocument(doc, TriggerOnSync);
@@ -157,12 +199,14 @@ namespace ProjectPerseus.sync
                         if (data == null)
                         {
                             Log.Warn($"[KeyScheduleAutoImporter]   '{cfg.RevitScheduleName}': sheet '{cfg.ExcelSheetName}' not found in file");
+                            _failed[stampKey] = (stamp, DateTime.UtcNow + RetryFailedImportAfter);
                             continue;
                         }
 
                         data = KeyScheduleService.ApplyFilters(data, cfg.Filters);
                         var (created, updated) = service.ImportRows(doc, data, cfg.RevitScheduleName);
                         _imported[stampKey] = stamp;
+                        _failed.Remove(stampKey);
                         Log.Info($"[KeyScheduleAutoImporter]   '{cfg.RevitScheduleName}': +{created} created  ~{updated} updated");
 
                         // Count extras but do NOT delete — auto-import is non-interactive.
@@ -184,6 +228,7 @@ namespace ProjectPerseus.sync
                     }
                     catch (Exception ex)
                     {
+                        _failed[stampKey] = (stamp, DateTime.UtcNow + RetryFailedImportAfter);
                         Log.Error($"[KeyScheduleAutoImporter]   '{cfg.RevitScheduleName}': {ex.Message}");
                         Log.Exception(ex);
                     }

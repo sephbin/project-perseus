@@ -350,6 +350,7 @@
     <Compile Include="sync\SyncProgressReporter.cs" />
     <Compile Include="ui\SyncStatusToast.cs" />
     <Compile Include="queue\IdPreSyncFixEvent.cs" />
+    <Compile Include="queue\KeyScheduleImportEvent.cs" />
     <Compile Include="sync\UserSyncOptions.cs" />
     <Compile Include="ids\RelatedValueResolver.cs" />
     <Compile Include="ids\IdAutoAssignController.cs" />

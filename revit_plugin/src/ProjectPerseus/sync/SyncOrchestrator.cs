@@ -42,6 +42,11 @@ namespace ProjectPerseus.sync
         public static ExternalEvent IdPreSyncFixExternalEvent { get; private set; }
         public static bool IsResyncAfterIdFix { get; set; } = false;
 
+        // Raised by the pre-sync hook when key schedules need importing from Excel (KeyScheduleAutoImporter.NeedsSyncImport);
+        // KeyScheduleImportEvent imports and re-syncs, setting IsResyncAfterKeyImport so the check is skipped on that pass.
+        public static ExternalEvent KeyScheduleImportExternalEvent { get; private set; }
+        public static bool IsResyncAfterKeyImport { get; set; } = false;
+
         // The options the user chose in the Synchronize with Central dialog, captured in the pre-sync hook so a
         // Perseus re-sync (after cancelling to write IDs) keeps their comment and relinquish choices.
         public static UserSyncOptions LastUserSyncOptions { get; private set; } = new UserSyncOptions();
@@ -88,6 +93,7 @@ namespace ProjectPerseus.sync
             var resyncHandler = new PendingEditsResyncEvent();
             PendingEditsResyncExternalEvent = ExternalEvent.Create(resyncHandler);
             IdPreSyncFixExternalEvent = ExternalEvent.Create(new IdPreSyncFixEvent());
+            KeyScheduleImportExternalEvent = ExternalEvent.Create(new KeyScheduleImportEvent());
             DeferredSyncEvent.Initialize();
 
             var undoViolationHandler = new queue.UndoViolationEvent();
@@ -562,6 +568,8 @@ namespace ProjectPerseus.sync
                 IsResyncAfterIdFix = false;
                 bool skipPendingEditsCheck = IsResyncAfterPendingEdits;
                 IsResyncAfterPendingEdits = false;
+                bool skipKeyImport = IsResyncAfterKeyImport;
+                IsResyncAfterKeyImport = false;
 
                 // The server calls below start together on background tasks (no Revit API there), each with a short
                 // timeout. They used to run one after another on Revit's UI thread with a 5-minute timeout each.
@@ -770,9 +778,21 @@ namespace ProjectPerseus.sync
                     }
                 }
 
-                // Import key schedules from Excel before the sync so the updated data
-                // is included in what Revit pushes to Django.
-                if (!config.FeatureSwitches.IsOff("keyschedules")) KeyScheduleAutoImporter.HandleSync(e.Document);
+                // Key schedules imported from Excel on sync: the import writes the model, so it never runs in this event
+                // (it did, and a first import of 581 rows froze a sync for 8 minutes). When an Excel file changed, the
+                // sync is cancelled, KeyScheduleImportEvent imports, then re-syncs with the user's options.
+                if (!skipKeyImport && !config.FeatureSwitches.IsOff("keyschedules") && KeyScheduleAutoImporter.NeedsSyncImport(e.Document))
+                {
+                    LastUserSyncOptions = UserSyncOptions.From(e);
+                    Log.Info("Pre-sync: cancelling sync to import key schedules, then re-syncing.");
+                    e.Cancel();
+                    keepToast = true;
+                    SyncStatusToast.Show("Paused this sync to import key schedules from Excel.\nIt restarts by itself in a moment, no need to press Sync again.");
+                    RevitSyncDialogCloser.CloseSoon();
+                    KeyScheduleImportEvent.Queue(e.Document);
+                    KeyScheduleImportExternalEvent.Raise();
+                    return;
+                }
 
                 var payload = new
                 {

@@ -67,7 +67,8 @@ namespace ProjectPerseus.sync
                 return (0, 0);
             }
 
-            int created = 0, updated = 0;
+            int created = 0, updated = 0, unchanged = 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
 
             using (Transaction t = new Transaction(doc, $"Perseus: Import {scheduleName}"))
             {
@@ -75,8 +76,23 @@ namespace ProjectPerseus.sync
 
                 EnsureScheduleFields(vs, excelData.ColumnNames);
 
-                TableData tableData = vs.GetTableData();
-                TableSectionData section = tableData.GetSectionData(SectionType.Body);
+                // The schedule's rows, read ONCE. This used to run two collectors over the schedule for every Excel
+                // row (one to find the key, two around each InsertRow): ~1 s per new row, so a first import of 581
+                // rows held Revit's sync for 8 minutes (NST, 2026-12-15).
+                var known = new HashSet<ElementId>();
+                var byKey = new Dictionary<string, RevitElement>(StringComparer.OrdinalIgnoreCase);
+                foreach (RevitElement e in new FilteredElementCollector(doc, vs.Id).WhereElementIsNotElementType().ToElements())
+                {
+                    known.Add(e.Id);
+                    string k = e.LookupParameter(KeyParamName)?.AsString();
+                    if (!string.IsNullOrEmpty(k) && !byKey.ContainsKey(k)) byKey[k] = e;
+                }
+                int existingRows = known.Count;
+
+                // Rows whose key isn't in the schedule yet; a key repeated in Excel is created once, then updated.
+                var toCreate = new List<(string Key, Dictionary<string, string> Row)>();
+                var repeats = new List<(string Key, Dictionary<string, string> Row)>();
+                var pendingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var row in excelData.Rows)
                 {
@@ -86,60 +102,136 @@ namespace ProjectPerseus.sync
                         continue;
                     }
 
-                    RevitElement existing = new FilteredElementCollector(doc, vs.Id)
-                        .WhereElementIsNotElementType()
-                        .ToElements()
-                        .FirstOrDefault(e => string.Equals(
-                            e.LookupParameter(KeyParamName)?.AsString(), keyName,
-                            StringComparison.OrdinalIgnoreCase));
-
-                    if (existing != null)
+                    if (byKey.TryGetValue(keyName, out RevitElement existing))
                     {
-                        Log.Info($"[KeyScheduleService]   UPDATE '{keyName}' (id={existing.Id})");
-                        SetElementParams(existing, row);
-                        updated++;
+                        // Only values that differ are written: rewriting every row on every import edited (and checked
+                        // out) all of the schedule's elements each time.
+                        if (SetElementParams(existing, row))
+                        {
+                            Log.Info($"[KeyScheduleService]   UPDATE '{keyName}' (id={existing.Id})");
+                            updated++;
+                        }
+                        else unchanged++;
                     }
-                    else
+                    else if (pendingKeys.Add(keyName)) toCreate.Add((keyName, row));
+                    else repeats.Add((keyName, row));
+                }
+
+                if (toCreate.Count > 0)
+                {
+                    if (existingRows == 0)
+                        Log.Warn($"[KeyScheduleService] '{scheduleName}' in '{doc.Title}' has no rows: creating all {toCreate.Count} from Excel. " +
+                                 "If it had rows before, they were deleted, or this is a different schedule of that name; " +
+                                 "elements that used the old keys do not point at the new rows.");
+                    created = CreateRows(doc, vs, known, toCreate, byKey);
+                }
+
+                foreach (var (key, row) in repeats)
+                {
+                    if (byKey.TryGetValue(key, out RevitElement el) && SetElementParams(el, row))
                     {
-                        Log.Info($"[KeyScheduleService]   CREATE '{keyName}'");
-                        try
-                        {
-                            var beforeIds = new FilteredElementCollector(doc, vs.Id)
-                                .WhereElementIsNotElementType()
-                                .ToElementIds()
-                                .ToHashSet();
-
-                            section.InsertRow(section.NumberOfRows);
-                            section = tableData.GetSectionData(SectionType.Body);
-
-                            ElementId newId = new FilteredElementCollector(doc, vs.Id)
-                                .WhereElementIsNotElementType()
-                                .ToElementIds()
-                                .FirstOrDefault(id => !beforeIds.Contains(id));
-
-                            if (newId == null || newId == ElementId.InvalidElementId)
-                            {
-                                Log.Warn($"[KeyScheduleService]   CREATE '{keyName}': element not found after InsertRow");
-                                continue;
-                            }
-
-                            RevitElement newEl = doc.GetElement(newId);
-                            SetElementParams(newEl, row);
-                            Log.Info($"[KeyScheduleService]   CREATE '{keyName}' OK (id={newId})");
-                            created++;
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error($"[KeyScheduleService]   CREATE '{keyName}': {ex.Message}");
-                            Log.Exception(ex);
-                        }
+                        Log.Info($"[KeyScheduleService]   UPDATE '{key}' (id={el.Id}, repeated in Excel)");
+                        updated++;
                     }
                 }
 
                 t.Commit();
             }
 
+            Log.Info($"[KeyScheduleService] '{scheduleName}': {created} created, {updated} updated, {unchanged} unchanged in {clock.ElapsedMilliseconds} ms");
             return (created, updated);
+        }
+
+        // Adds key rows for the given keys. All rows are inserted first, then ONE collector finds the new elements
+        // (ElementIds are handed out in insertion order). If the count doesn't add up, the batch is rolled back and the
+        // rows are added one at a time (one collector each), so a key is never written to the wrong row.
+        private static int CreateRows(Document doc, ViewSchedule vs, HashSet<ElementId> known,
+                                      List<(string Key, Dictionary<string, string> Row)> rows,
+                                      Dictionary<string, RevitElement> byKey)
+        {
+            TableData tableData = vs.GetTableData();
+            List<ElementId> newIds = null;
+
+            using (var sub = new SubTransaction(doc))
+            {
+                sub.Start();
+                try
+                {
+                    TableSectionData section = tableData.GetSectionData(SectionType.Body);
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        section.InsertRow(section.NumberOfRows);
+                        section = tableData.GetSectionData(SectionType.Body);
+                    }
+                    newIds = NewRowIds(doc, vs, known);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"[KeyScheduleService] batch row insert failed ({ex.Message}); adding rows one at a time");
+                    newIds = null;
+                }
+
+                if (newIds != null && newIds.Count == rows.Count) sub.Commit();
+                else
+                {
+                    if (newIds != null)
+                        Log.Warn($"[KeyScheduleService] batch insert of {rows.Count} row(s) produced {newIds.Count} element(s); adding rows one at a time");
+                    sub.RollBack();
+                    newIds = null;
+                }
+            }
+
+            int created = 0;
+            if (newIds != null)
+            {
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    RevitElement el = doc.GetElement(newIds[i]);
+                    known.Add(newIds[i]);
+                    SetElementParams(el, rows[i].Row);
+                    byKey[rows[i].Key] = el;
+                    Log.Info($"[KeyScheduleService]   CREATE '{rows[i].Key}' OK (id={newIds[i]})");
+                    created++;
+                }
+                return created;
+            }
+
+            foreach (var (key, row) in rows)
+            {
+                try
+                {
+                    TableSectionData section = tableData.GetSectionData(SectionType.Body);
+                    section.InsertRow(section.NumberOfRows);
+                    List<ElementId> added = NewRowIds(doc, vs, known);
+                    if (added.Count == 0)
+                    {
+                        Log.Warn($"[KeyScheduleService]   CREATE '{key}': element not found after InsertRow");
+                        continue;
+                    }
+                    foreach (var id in added) known.Add(id);
+                    RevitElement el = doc.GetElement(added[0]);
+                    SetElementParams(el, row);
+                    byKey[key] = el;
+                    Log.Info($"[KeyScheduleService]   CREATE '{key}' OK (id={added[0]})");
+                    created++;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"[KeyScheduleService]   CREATE '{key}': {ex.Message}");
+                    Log.Exception(ex);
+                }
+            }
+            return created;
+        }
+
+        private static List<ElementId> NewRowIds(Document doc, ViewSchedule vs, HashSet<ElementId> known)
+        {
+            return new FilteredElementCollector(doc, vs.Id)
+                .WhereElementIsNotElementType()
+                .ToElementIds()
+                .Where(id => !known.Contains(id))
+                .OrderBy(id => id.GetIdValue())
+                .ToList();
         }
 
         // Returns all elements currently in the named schedule with their key name values.
@@ -488,37 +580,41 @@ namespace ProjectPerseus.sync
         }
 
         // Sets parameters on an element using column headers from the Excel row as parameter names.
-        private static void SetElementParams(RevitElement element, Dictionary<string, string> row)
+        // Only values that differ are written. True = something changed.
+        private static bool SetElementParams(RevitElement element, Dictionary<string, string> row)
         {
+            bool changed = false;
             foreach (var kvp in row)
             {
                 Parameter param = element.LookupParameter(kvp.Key);
                 if (param == null || param.IsReadOnly) continue;
-                TrySetParameter(param, kvp.Value);
+                if (TrySetParameter(param, kvp.Value)) changed = true;
             }
+            return changed;
         }
 
-        private static void TrySetParameter(Parameter param, string value)
+        private static bool TrySetParameter(Parameter param, string value)
         {
             try
             {
                 switch (param.StorageType)
                 {
                     case Autodesk.Revit.DB.StorageType.String:
-                        param.Set(value);
-                        break;
+                        if (string.Equals(param.AsString() ?? "", value ?? "", StringComparison.Ordinal)) return false;
+                        return param.Set(value);
                     case Autodesk.Revit.DB.StorageType.Integer:
-                        if (int.TryParse(value, out int i)) param.Set(i);
-                        break;
+                        if (!int.TryParse(value, out int i) || (param.HasValue && param.AsInteger() == i)) return false;
+                        return param.Set(i);
                     case Autodesk.Revit.DB.StorageType.Double:
-                        if (double.TryParse(value, out double d)) param.Set(d);
-                        break;
+                        if (!double.TryParse(value, out double d) || (param.HasValue && Math.Abs(param.AsDouble() - d) < 1e-9)) return false;
+                        return param.Set(d);
                 }
             }
             catch (Exception ex)
             {
                 Log.Info($"[KeyScheduleService] Cannot set '{param.Definition.Name}' = '{value}': {ex.Message}");
             }
+            return false;
         }
     }
 }
