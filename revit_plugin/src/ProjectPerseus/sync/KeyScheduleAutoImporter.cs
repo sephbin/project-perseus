@@ -207,24 +207,9 @@ namespace ProjectPerseus.sync
                         var (created, updated) = service.ImportRows(doc, data, cfg.RevitScheduleName);
                         _imported[stampKey] = stamp;
                         _failed.Remove(stampKey);
-                        Log.Info($"[KeyScheduleAutoImporter]   '{cfg.RevitScheduleName}': +{created} created  ~{updated} updated");
-
-                        // Count extras but do NOT delete — auto-import is non-interactive.
-                        var excelKeys = new HashSet<string>(
-                            data.Rows
-                                .Select(r => r.TryGetValue(KeyScheduleService.KeyParamName, out string k) ? k : "")
-                                .Where(k => !string.IsNullOrEmpty(k)),
-                            StringComparer.OrdinalIgnoreCase);
-
-                        int extras = 0;
-                        foreach (var (key, _) in service.GetScheduleElements(doc, cfg.RevitScheduleName))
-                        {
-                            if (string.IsNullOrEmpty(key) || !excelKeys.Contains(key))
-                                extras++;
-                        }
-
-                        if (extras > 0)
-                            Log.Info($"[KeyScheduleAutoImporter]   '{cfg.RevitScheduleName}': {extras} extra row(s) not in Excel — use manual Import to review/delete");
+                        // ImportRows logged each row (ADDED / EDITED / UNCHANGED) and the EXTRA rows (in Revit, not in Excel).
+                        // Extras are never deleted here — auto-import is non-interactive; the manual Import reviews them.
+                        Log.Info($"[KeyScheduleAutoImporter]   '{cfg.RevitScheduleName}': {created} added, {updated} edited");
                     }
                     catch (Exception ex)
                     {

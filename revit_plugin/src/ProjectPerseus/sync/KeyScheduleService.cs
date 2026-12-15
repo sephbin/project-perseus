@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -67,7 +67,7 @@ namespace ProjectPerseus.sync
                 return (0, 0);
             }
 
-            int created = 0, updated = 0, unchanged = 0;
+            int created = 0, updated = 0, unchanged = 0, existingRows = 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
 
             using (Transaction t = new Transaction(doc, $"Perseus: Import {scheduleName}"))
@@ -87,13 +87,17 @@ namespace ProjectPerseus.sync
                     string k = e.LookupParameter(KeyParamName)?.AsString();
                     if (!string.IsNullOrEmpty(k) && !byKey.ContainsKey(k)) byKey[k] = e;
                 }
-                int existingRows = known.Count;
+                existingRows = known.Count;
 
                 // Rows whose key isn't in the schedule yet; a key repeated in Excel is created once, then updated.
                 var toCreate = new List<(string Key, Dictionary<string, string> Row)>();
                 var repeats = new List<(string Key, Dictionary<string, string> Row)>();
                 var pendingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var unchangedKeys = new List<string>();
+                var excelKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+                // Every row is logged as ADDED / EDITED (each changed field, old -> new) / UNCHANGED, and rows in the
+                // schedule but not in Excel as EXTRA, so the log tells an addition from an edit from a missing row.
                 foreach (var row in excelData.Rows)
                 {
                     if (!row.TryGetValue(KeyParamName, out string keyName) || string.IsNullOrEmpty(keyName))
@@ -101,21 +105,26 @@ namespace ProjectPerseus.sync
                         Log.Warn($"[KeyScheduleService]   Row has no '{KeyParamName}' — skipped");
                         continue;
                     }
+                    excelKeys.Add(keyName);
 
                     if (byKey.TryGetValue(keyName, out RevitElement existing))
                     {
                         // Only values that differ are written: rewriting every row on every import edited (and checked
                         // out) all of the schedule's elements each time.
-                        if (SetElementParams(existing, row))
+                        var changes = new List<string>();
+                        if (SetElementParams(existing, row, changes))
                         {
-                            Log.Info($"[KeyScheduleService]   UPDATE '{keyName}' (id={existing.Id})");
+                            Log.Info($"[KeyScheduleService]   EDITED '{keyName}' (id={existing.Id}): {string.Join("; ", changes)}");
                             updated++;
                         }
-                        else unchanged++;
+                        else { unchanged++; unchangedKeys.Add(keyName); }
                     }
                     else if (pendingKeys.Add(keyName)) toCreate.Add((keyName, row));
                     else repeats.Add((keyName, row));
                 }
+
+                var extraKeys = byKey.Keys.Where(k => !excelKeys.Contains(k)).OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+                int blankRows = known.Count - byKey.Count;
 
                 if (toCreate.Count > 0)
                 {
@@ -128,17 +137,27 @@ namespace ProjectPerseus.sync
 
                 foreach (var (key, row) in repeats)
                 {
-                    if (byKey.TryGetValue(key, out RevitElement el) && SetElementParams(el, row))
+                    var changes = new List<string>();
+                    if (byKey.TryGetValue(key, out RevitElement el) && SetElementParams(el, row, changes))
                     {
-                        Log.Info($"[KeyScheduleService]   UPDATE '{key}' (id={el.Id}, repeated in Excel)");
+                        Log.Info($"[KeyScheduleService]   EDITED '{key}' (id={el.Id}, key repeated in Excel, later row wins): {string.Join("; ", changes)}");
                         updated++;
                     }
+                    else Log.Info($"[KeyScheduleService]   DUPLICATE '{key}' in Excel (same values, ignored)");
                 }
+
+                if (unchangedKeys.Count > 0)
+                    Log.Info($"[KeyScheduleService]   UNCHANGED ({unchangedKeys.Count}): {string.Join(", ", unchangedKeys)}");
+                if (extraKeys.Count > 0)
+                    Log.Info($"[KeyScheduleService]   EXTRA, in Revit not in Excel ({extraKeys.Count}, kept): {string.Join(", ", extraKeys)}");
+                if (blankRows > 0)
+                    Log.Info($"[KeyScheduleService]   {blankRows} row(s) with no '{KeyParamName}' in the schedule");
 
                 t.Commit();
             }
 
-            Log.Info($"[KeyScheduleService] '{scheduleName}': {created} created, {updated} updated, {unchanged} unchanged in {clock.ElapsedMilliseconds} ms");
+            Log.Info($"[KeyScheduleService] '{scheduleName}' in '{doc.Title}': {created} added, {updated} edited, {unchanged} unchanged " +
+                     $"(schedule had {existingRows} row(s) before) in {clock.ElapsedMilliseconds} ms");
             return (created, updated);
         }
 
@@ -190,7 +209,7 @@ namespace ProjectPerseus.sync
                     known.Add(newIds[i]);
                     SetElementParams(el, rows[i].Row);
                     byKey[rows[i].Key] = el;
-                    Log.Info($"[KeyScheduleService]   CREATE '{rows[i].Key}' OK (id={newIds[i]})");
+                    Log.Info($"[KeyScheduleService]   ADDED '{rows[i].Key}' (id={newIds[i]})");
                     created++;
                 }
                 return created;
@@ -205,19 +224,19 @@ namespace ProjectPerseus.sync
                     List<ElementId> added = NewRowIds(doc, vs, known);
                     if (added.Count == 0)
                     {
-                        Log.Warn($"[KeyScheduleService]   CREATE '{key}': element not found after InsertRow");
+                        Log.Warn($"[KeyScheduleService]   ADD '{key}' failed: element not found after InsertRow");
                         continue;
                     }
                     foreach (var id in added) known.Add(id);
                     RevitElement el = doc.GetElement(added[0]);
                     SetElementParams(el, row);
                     byKey[key] = el;
-                    Log.Info($"[KeyScheduleService]   CREATE '{key}' OK (id={added[0]})");
+                    Log.Info($"[KeyScheduleService]   ADDED '{key}' (id={added[0]})");
                     created++;
                 }
                 catch (Exception ex)
                 {
-                    Log.Error($"[KeyScheduleService]   CREATE '{key}': {ex.Message}");
+                    Log.Error($"[KeyScheduleService]   ADD '{key}' failed: {ex.Message}");
                     Log.Exception(ex);
                 }
             }
@@ -580,17 +599,34 @@ namespace ProjectPerseus.sync
         }
 
         // Sets parameters on an element using column headers from the Excel row as parameter names.
-        // Only values that differ are written. True = something changed.
-        private static bool SetElementParams(RevitElement element, Dictionary<string, string> row)
+        // Only values that differ are written. True = something changed; changes (optional) gets "Field: 'old' -> 'new'".
+        private static bool SetElementParams(RevitElement element, Dictionary<string, string> row, List<string> changes = null)
         {
             bool changed = false;
             foreach (var kvp in row)
             {
                 Parameter param = element.LookupParameter(kvp.Key);
                 if (param == null || param.IsReadOnly) continue;
-                if (TrySetParameter(param, kvp.Value)) changed = true;
+                string before = Display(param);
+                if (TrySetParameter(param, kvp.Value))
+                {
+                    changed = true;
+                    changes?.Add($"{kvp.Key}: '{before}' -> '{kvp.Value}'");
+                }
             }
             return changed;
+        }
+
+        private static string Display(Parameter param)
+        {
+            try
+            {
+                if (!param.HasValue) return "";
+                return param.StorageType == Autodesk.Revit.DB.StorageType.String
+                    ? param.AsString() ?? ""
+                    : param.AsValueString() ?? "";
+            }
+            catch { return "?"; }
         }
 
         private static bool TrySetParameter(Parameter param, string value)
