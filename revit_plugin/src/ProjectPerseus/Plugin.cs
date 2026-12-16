@@ -140,9 +140,11 @@ namespace ProjectPerseus
             // ---- Key Schedules
             RibbonPanel schedulesPanel = application.CreateRibbonPanel(tabName, "Key Schedules");
             AddButton(schedulesPanel, asm, "Button_ManageSchedules", "Manage\nSchedules", "ManageSchedulesCommand", "schedule_manage",
-                "Add, edit, or remove key schedule ↔ Excel mappings stored in this project file (active document only).");
-            AddButton(schedulesPanel, asm, "Button_ExportSchedules", "Export\nSchedules", "ExportKeyScheduleCommand", "schedule_export",
-                "Export key schedules to Excel for all open Revit models that have mappings configured.");
+                "Add, edit, or remove key schedule ↔ Excel mappings stored in this project file (active document only). " +
+                "Export… (in this window) saves a schedule's Revit values to an Excel file you choose.");
+            // No Export ribbon button (2026-12-16): it wrote every open model into the import workbook, one after another,
+            // replacing the sheet Import reads (a user's OneDrive copy then diverged and two imports deleted whole schedules).
+            // Export now lives in Manage Schedules: one schedule, a file you pick, warnings before overwriting.
             AddButton(schedulesPanel, asm, "Button_ImportSchedules", "Import\nSchedules", "ImportKeyScheduleCommand", "schedule_import",
                 "Import key schedule data from Excel into all open Revit models that have mappings configured.");
 

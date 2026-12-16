@@ -5,7 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using OfficeOpenXml;
+using ProjectPerseus.logging;
 using ProjectPerseus.models;
+using ProjectPerseus.sync;
 
 namespace ProjectPerseus.ui
 {
@@ -14,10 +16,15 @@ namespace ProjectPerseus.ui
         private DataGridView _grid;
         private Button _addBtn;
         private Button _removeBtn;
+        private Button _exportBtn;
         private Button _saveBtn;
         private Button _cancelBtn;
 
         private readonly List<string> _availableSchedules;
+        // Reads a key schedule from the model (ManageSchedulesCommand passes KeyScheduleService.ReadFromRevit; the form
+        // is modal inside that command, so the Revit API call is valid). Null = no Export button.
+        private readonly Func<string, KeyScheduleData> _readSchedule;
+        private readonly string _modelTitle;
 
         // Column indices — kept as constants so they stay in sync with InitializeComponent
         private const int ColSchedule = 0;
@@ -28,9 +35,12 @@ namespace ProjectPerseus.ui
 
         public List<KeyScheduleConfig> Result { get; private set; }
 
-        public ManageSchedulesForm(List<KeyScheduleConfig> existing, List<string> availableSchedules)
+        public ManageSchedulesForm(List<KeyScheduleConfig> existing, List<string> availableSchedules,
+                                   Func<string, KeyScheduleData> readSchedule = null, string modelTitle = null)
         {
             _availableSchedules = availableSchedules ?? new List<string>();
+            _readSchedule = readSchedule;
+            _modelTitle = modelTitle ?? "";
             InitializeComponent();
             LoadRows(existing);
         }
@@ -136,9 +146,16 @@ namespace ProjectPerseus.ui
             _saveBtn   = new Button { Text = "Save",       Width = 80,  Height = 28, DialogResult = DialogResult.OK };
             _cancelBtn = new Button { Text = "Cancel",     Width = 80,  Height = 28, DialogResult = DialogResult.Cancel };
 
+            _exportBtn = new Button { Text = "Export…",   Width = 90,  Height = 28 };
+
             _addBtn.Click    += (s, e) => AddEmptyRow();
             _removeBtn.Click += OnRemoveRow;
+            _exportBtn.Click += OnExportClick;
             _saveBtn.Click   += OnSaveClick;
+
+            new ToolTip().SetToolTip(_exportBtn,
+                "Save the selected row's Revit key schedule to an Excel file you choose. " +
+                "Asks before overwriting an existing file, and warns if it is the workbook Perseus imports from.");
 
             var leftPanel = new FlowLayoutPanel
             {
@@ -147,6 +164,7 @@ namespace ProjectPerseus.ui
             };
             leftPanel.Controls.Add(_addBtn);
             leftPanel.Controls.Add(_removeBtn);
+            if (_readSchedule != null) leftPanel.Controls.Add(_exportBtn);
 
             var rightPanel = new FlowLayoutPanel
             {
@@ -341,6 +359,152 @@ namespace ProjectPerseus.ui
                 if (!row.IsNewRow)
                     _grid.Rows.Remove(row);
             }
+        }
+
+        // Export the selected row's schedule to a file the user picks (default: Downloads, "<schedule> - <model>.xlsx").
+        // Never silent about an existing file: an existing workbook keeps its other sheets but the export sheet is
+        // replaced, and the workbook Perseus imports from gets a stronger warning (the 2026-12-08 export into the
+        // import workbook is how a user's OneDrive copy diverged and two imports wiped five schedules).
+        private void OnExportClick(object sender, EventArgs e)
+        {
+            _grid.EndEdit();
+            int rowIndex = _grid.CurrentCell?.RowIndex ?? (_grid.SelectedRows.Count > 0 ? _grid.SelectedRows[0].Index : -1);
+            string scheduleName = rowIndex >= 0 ? _grid.Rows[rowIndex].Cells[ColSchedule].Value?.ToString()?.Trim() : null;
+            if (string.IsNullOrEmpty(scheduleName))
+            {
+                MessageBox.Show(this, "Select a row with a Revit schedule first.", "Perseus: Export Schedule",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            KeyScheduleData data;
+            try { data = _readSchedule(scheduleName); }
+            catch (Exception ex)
+            {
+                Log.Exception(ex);
+                MessageBox.Show(this, $"Could not read '{scheduleName}' from the model:\n\n{ex.Message}", "Perseus: Export Schedule",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            if (data == null)
+            {
+                MessageBox.Show(this, $"Key schedule '{scheduleName}' was not found in this model.", "Perseus: Export Schedule",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string keyCol = KeyScheduleService.KeyParamName;
+            int blankKeys = data.Rows.Count(r => !r.TryGetValue(keyCol, out string k) || string.IsNullOrWhiteSpace(k));
+            if (data.Rows.Count == 0 || blankKeys == data.Rows.Count)
+            {
+                MessageBox.Show(this,
+                    data.Rows.Count == 0
+                        ? $"'{scheduleName}' has no rows. Nothing to export."
+                        : $"None of the {data.Rows.Count} rows of '{scheduleName}' has a '{keyCol}' value, so the export would be " +
+                          "useless for importing. Nothing was written.",
+                    "Perseus: Export Schedule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Log.Warn($"[ManageSchedules] Export of '{scheduleName}' refused: {data.Rows.Count} row(s), {blankKeys} without '{keyCol}'");
+                return;
+            }
+
+            string sheetName = SafeSheetName(scheduleName);
+            string path;
+            using (var dlg = new SaveFileDialog
+            {
+                Title = $"Export '{scheduleName}' to Excel",
+                Filter = "Excel Files (*.xlsx)|*.xlsx",
+                DefaultExt = "xlsx",
+                AddExtension = true,
+                OverwritePrompt = false, // our own prompt below says what happens to the existing workbook
+                InitialDirectory = DownloadsFolder(),
+                FileName = SafeFileName($"{scheduleName} - {_modelTitle}") + ".xlsx"
+            })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                path = dlg.FileName;
+            }
+
+            if (File.Exists(path))
+            {
+                string importedBy = ImportSourcesAt(path);
+                string text = importedBy != null
+                    ? $"'{Path.GetFileName(path)}' is the workbook Perseus IMPORTS {importedBy} from.\n\n" +
+                      $"Exporting replaces its '{sheetName}' sheet with this model's Revit values (any formulas on that sheet are lost) " +
+                      "and saves the workbook outside Excel. On a OneDrive / SharePoint folder that can leave your copy out of " +
+                      "step with everyone else's, and the next import then reads the wrong data.\n\n" +
+                      "Export into the import workbook anyway?"
+                    : $"'{Path.GetFileName(path)}' already exists.\n\n" +
+                      $"Its '{sheetName}' sheet will be replaced (or added); its other sheets are kept.\n\nOverwrite?";
+                if (MessageBox.Show(this, text, "Perseus: Export Schedule — File Exists", MessageBoxButtons.YesNo,
+                        importedBy != null ? MessageBoxIcon.Warning : MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    return;
+                Log.Warn($"[ManageSchedules] Export of '{scheduleName}' overwriting existing '{path}' [{sheetName}]" +
+                         (importedBy != null ? $" — the import source of {importedBy}" : ""));
+            }
+
+            try
+            {
+                new KeyScheduleService().WriteToExcel(data, path, sheetName);
+            }
+            catch (IOException ex)
+            {
+                MessageBox.Show(this, $"Could not write '{path}':\n\n{ex.Message}\n\nIs it open in Excel?", "Perseus: Export Schedule",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            catch (Exception ex)
+            {
+                Log.Exception(ex);
+                MessageBox.Show(this, $"Export failed:\n\n{ex.Message}", "Perseus: Export Schedule",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            string note = blankKeys > 0 ? $"\n\n{blankKeys} row(s) have no '{keyCol}'." : "";
+            MessageBox.Show(this, $"Exported {data.Rows.Count} row(s) of '{scheduleName}' to\n{path} [{sheetName}].{note}",
+                "Perseus: Export Schedule", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // "'KS - ROOM TYPES'" (and others) when path is the file any row imports from; null otherwise.
+        private string ImportSourcesAt(string path)
+        {
+            string full = SafeFullPath(path);
+            var names = new List<string>();
+            foreach (DataGridViewRow row in _grid.Rows)
+            {
+                string source = row.Cells[ColSource].Value?.ToString()?.Trim() ?? "";
+                if (string.IsNullOrEmpty(source) || IsUrl(source)) continue;
+                if (string.Equals(SafeFullPath(ExpandPath(source)), full, StringComparison.OrdinalIgnoreCase))
+                    names.Add($"'{row.Cells[ColSchedule].Value}'");
+            }
+            return names.Count == 0 ? null : string.Join(", ", names.Distinct());
+        }
+
+        private static string SafeFullPath(string p)
+        {
+            try { return Path.GetFullPath(p); } catch { return p ?? ""; }
+        }
+
+        private static string DownloadsFolder()
+        {
+            string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            return Directory.Exists(d) ? d : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        }
+
+        private static string SafeFileName(string s)
+        {
+            foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+            return s.Trim();
+        }
+
+        // Excel sheet names: max 31 characters, none of : \ / ? * [ ]
+        private static string SafeSheetName(string s)
+        {
+            foreach (char c in new[] { ':', '\\', '/', '?', '*', '[', ']' }) s = s.Replace(c, '_');
+            s = s.Trim().Trim('\'');
+            if (s.Length > 31) s = s.Substring(0, 31);
+            return s.Length == 0 ? "Export" : s;
         }
 
         private void OnSaveClick(object sender, EventArgs e)

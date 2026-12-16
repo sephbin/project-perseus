@@ -334,7 +334,6 @@
     <Compile Include="auth\PairingSession.cs" />
     <Compile Include="logging\LogPackager.cs" />
     <Compile Include="commands\EditSettingsCommand.cs" />
-    <Compile Include="commands\ExportKeyScheduleCommand.cs" />
     <Compile Include="commands\ImportKeyScheduleCommand.cs" />
     <Compile Include="commands\ManageSchedulesCommand.cs" />
     <Compile Include="commands\InitialiseProjectCommand.cs" />

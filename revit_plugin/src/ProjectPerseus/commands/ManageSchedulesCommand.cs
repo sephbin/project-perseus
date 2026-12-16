@@ -5,6 +5,7 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using ProjectPerseus.models;
 using ProjectPerseus.revit;
+using ProjectPerseus.sync;
 using ProjectPerseus.ui;
 
 namespace ProjectPerseus.commands
@@ -26,7 +27,10 @@ namespace ProjectPerseus.commands
             // Collect key schedules from the document for the dropdown
             List<string> availableSchedules = GetKeyScheduleNames(doc);
 
-            using (var form = new ManageSchedulesForm(existing, availableSchedules))
+            // Export reads the schedule while the modal form is open (still inside this command's API context).
+            var service = new KeyScheduleService();
+            using (var form = new ManageSchedulesForm(existing, availableSchedules,
+                       name => service.ReadFromRevit(doc, name), doc.Title))
             {
                 if (form.ShowDialog() != System.Windows.Forms.DialogResult.OK)
                     return Result.Cancelled;

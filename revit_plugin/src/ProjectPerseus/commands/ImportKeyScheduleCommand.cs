@@ -30,6 +30,7 @@ namespace ProjectPerseus.commands
             var service = new KeyScheduleService();
             var importSummary = new List<(string docTitle, string schedule, int created, int updated)>();
             var deleteQueue = new List<DeleteCandidate>();
+            var scheduleTotals = new Dictionary<(string doc, string schedule), int>(); // rows per schedule, for the prompt
             var readErrors = new List<string>();
             int docsProcessed = 0;
 
@@ -110,9 +111,23 @@ namespace ProjectPerseus.commands
                             .Where(k => !string.IsNullOrEmpty(k)),
                         StringComparer.OrdinalIgnoreCase);
 
+                    // No keys read = the sheet is wrong (stale OneDrive copy, missing / renamed column), not "every row was
+                    // removed": never offer to delete the whole schedule from that (Evan's 2026-12-14 / 15 imports deleted
+                    // 2902 + 2323 rows across 5 models this way).
+                    if (excelKeys.Count == 0)
+                    {
+                        Log.Warn($"[ImportKeySchedule]   '{cfg.RevitScheduleName}': no Excel row has a '{KeyScheduleService.KeyParamName}' " +
+                                 $"({data.Rows.Count} row(s) read) — extras check skipped, nothing will be deleted");
+                        readErrors.Add($"[{doc.Title}] '{cfg.RevitScheduleName}': no row in sheet '{cfg.ExcelSheetName}' has a " +
+                                       $"'{KeyScheduleService.KeyParamName}' value ({data.Rows.Count} row(s) read). Nothing was imported or deleted. " +
+                                       "Check the file is the up-to-date copy (OneDrive sync) and has a 'Key Name' column.");
+                        continue;
+                    }
+
                     Log.Info($"[ImportKeySchedule]   Schedule '{cfg.RevitScheduleName}' current elements:");
                     List<(string key, RevitElement el)> scheduleElements =
                         service.GetScheduleElements(doc, cfg.RevitScheduleName);
+                    scheduleTotals[(doc.Title, cfg.RevitScheduleName)] = scheduleElements.Count;
 
                     foreach (var (key, el) in scheduleElements)
                     {
@@ -150,8 +165,20 @@ namespace ProjectPerseus.commands
             {
                 Log.Info($"[ImportKeySchedule] Phase 5: {deleteQueue.Count} extra item(s) across all models — prompting user");
 
-                var confirmText = new StringBuilder(
-                    "The following items exist in Revit but are not in Excel:\n\n");
+                var confirmText = new StringBuilder();
+                // Counts first: "deletes 585 of 586 rows" must be impossible to miss under a long list of keys.
+                bool mostOfASchedule = false;
+                foreach (var g in deleteQueue.GroupBy(d => (d.Doc.Title, d.ScheduleName)))
+                {
+                    scheduleTotals.TryGetValue(g.Key, out int total);
+                    bool most = total > 0 && g.Count() * 2 > total;
+                    mostOfASchedule |= most;
+                    confirmText.AppendLine($"{(most ? "⚠ " : "")}{g.Key.Title} [{g.Key.ScheduleName}]: deletes {g.Count()} of {total} row(s)");
+                }
+                if (mostOfASchedule)
+                    confirmText.AppendLine("\n⚠ This deletes MOST of a schedule. If the Excel file looks wrong (out of date, " +
+                                           "not synced, wrong sheet), press Cancel.");
+                confirmText.AppendLine("\nThe following items exist in Revit but are not in Excel:\n");
 
                 foreach (var docGroup in deleteQueue.GroupBy(d => d.Doc.Title))
                 {
