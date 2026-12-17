@@ -343,7 +343,7 @@ namespace ProjectPerseus.sync
                     var dumpHeader = new
                     {
                         documentGuid = thisdocGuid,
-                        source_state = RevitFacade.GetDocumentVersionGuid(doc).ToString(),
+                        source_state = UploadVersion.For(doc).ToString(),
                         timestamp = DateTime.UtcNow.ToString("o"),
                         revitUser = app.Username,
                         revitAccountId = app.LoginUserId,

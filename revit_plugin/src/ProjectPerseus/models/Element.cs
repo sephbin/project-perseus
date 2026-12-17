@@ -51,7 +51,7 @@ namespace ProjectPerseus.models
         [JsonProperty("source_model")]
         public string SourceModel => _docGuid; //ModelGuidStorage.GetOrCreate(_doc);
 
-        [JsonProperty("source_state")] public string SourceState => RevitFacade.GetDocumentVersionGuid(_doc).ToString();
+        [JsonProperty("source_state")] public string SourceState => sync.UploadVersion.For(_doc).ToString();   // last synced version when unsynced edits exist
 
         [JsonProperty("geometries", NullValueHandling = NullValueHandling.Ignore)]
         public List<NamedGeometry> Geometries

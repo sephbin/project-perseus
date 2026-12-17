@@ -74,6 +74,7 @@ namespace ProjectPerseus.sync
 
         public void Subscribe(UIControlledApplication application)
         {
+            UploadVersion.Subscribe(application);   // first: records the synced version before the post-sync upload runs
             application.ControlledApplication.DocumentOpened += OnDocumentOpened;
             application.ControlledApplication.DocumentClosing += OnDocumentClosing;
             application.ControlledApplication.DocumentSynchronizingWithCentral += OnDocumentSynchronizingWithCentral;
@@ -130,6 +131,7 @@ namespace ProjectPerseus.sync
             violations.ElementCategoryCache.Unsubscribe(application);
             revit.DocumentSettle.Unsubscribe(application);
             SyncTrace.Unsubscribe(application);
+            UploadVersion.Unsubscribe(application);
             _alertPoller?.Stop();
             _queueWebForm?.Close();
             ui.ViolationOverlayController.Stop();

@@ -50,6 +50,7 @@ namespace ProjectPerseus
             if (!config.FeatureSwitches.IsOff("graph")) Step("graph", () => { graph.GraphController.Subscribe(application); graph.RelationshipSetStore.Initialize(); graph.RelationshipSetEngine.Subscribe(application); });
             Step("ribbon", () => AddRibbonPanel(application));
             Step("icons", () => ThemeIconManager.Initialize(application));
+            Step("dev cli", () => devcli.DevCliServer.Start(application));   // off unless %AppData%\ProjectPerseus\devcli.enabled
             Log.Info($"[Startup] Perseus OnStartup {clock.ElapsedMilliseconds} ms (ms per step: {string.Join(", ", steps)})");
             application.Idling += OnFirstIdling;
             application.ControlledApplication.DocumentOpening += (s, e) => Log.Info($"[Startup] opening '{System.IO.Path.GetFileName(e.PathName)}' at +{SinceLoad.Elapsed.TotalSeconds:0} s");
@@ -105,6 +106,7 @@ namespace ProjectPerseus
             federator.FederatorController.Unsubscribe(application);
             if (!config.FeatureSwitches.IsOff("graph")) { graph.GraphController.Unsubscribe(application); graph.RelationshipSetEngine.Unsubscribe(application); }
             ThemeIconManager.Shutdown(application);
+            devcli.DevCliServer.Stop(application);
             return Result.Succeeded;
         }
 

@@ -79,7 +79,7 @@ namespace ProjectPerseus.web
             string windowsUsername = Environment.UserName;
             string machineName = Environment.MachineName;
             string timestamp = DateTime.UtcNow.ToString("o");
-            string sourceState = RevitFacade.GetDocumentVersionGuid(doc).ToString();
+            string sourceState = ProjectPerseus.sync.UploadVersion.For(doc).ToString();   // not an in-progress edit version: see UploadVersion
             // INCREMENTAL_SYNC_PLAN.md stage 0: the server logs these to learn whether NumberOfSaves is the same on
             // every computer for one central version (old servers ignore unknown header fields).
             int? numberOfSaves = null;
