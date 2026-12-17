@@ -381,7 +381,8 @@ namespace ProjectPerseus.sync
                 }
 
                 // Full sync and ghost deletions go through the same endpoint as incremental.
-                StateSubmitter.SubmitElementPayload(payload, ghostIds, revit.Document, batchId);
+                StateSubmitter.SubmitElementPayload(payload, ghostIds, revit.Document, batchId, null, "full");
+                SyncTrace.MarkUploaded(revit.Document, "full");
 
                 watch.Stop();
                 Log.Info("End Watch");

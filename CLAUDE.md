@@ -1008,6 +1008,9 @@ ProjectPerseus/
 │   ├── StateSubmitter.cs         Thin wrappers over ProjectPerseusWeb (moves to web/ in P5).
 │   ├── SyncProgressReporter.cs   NEW (2026-11-05). Wording of the post-sync upload progress on ui/SyncStatusToast:
 │   │                             Stage / Collecting(done,total) / Uploading(chunk) / Done / Failed.
+│   ├── SyncTrace.cs              NEW (2026-12-17). INCREMENTAL_SYNC_PLAN.md stage 0, log only: VersionGUID + NumberOfSaves at
+│   │                             save / sync / reload start + end, DocumentChanged counts inside sync / reload, ids changed since
+│   │                             the last upload (own vs incoming) vs Revit's incremental change set ("NOT in Revit's change set").
 │   ├── UserSyncOptions.cs        NEW (2026-11-05). Plain copy of the user's Sync with Central dialog options (comment,
 │   │                             compact, relinquish flags), captured pre-sync; Build() makes options for Perseus re-syncs.
 │   └── RevitSyncDialogCloser.cs  Win32 P/Invoke: CloseSoon() (after e.Cancel()) closes Revit's "Sync With Central"

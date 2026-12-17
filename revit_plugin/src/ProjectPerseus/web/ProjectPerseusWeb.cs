@@ -61,7 +61,8 @@ namespace ProjectPerseus.web
         /// or times out (callers report it; a silent return left the upload looking finished).
         /// </summary>
         internal void SubmitElementPayload(ElementPayload payload, IList<long> deleted, Document doc, string batchId = null,
-                                           Action<int, int> chunkProgress = null)
+                                           Action<int, int> chunkProgress = null, string fromVersion = null,
+                                           string syncKind = null)
         {
             string token = ProjectPerseus.auth.AuthService.GetAuthTokenSafely();
             string scheme = ProjectPerseus.auth.AuthService.GetAuthSchemeSafely();
@@ -79,6 +80,16 @@ namespace ProjectPerseus.web
             string machineName = Environment.MachineName;
             string timestamp = DateTime.UtcNow.ToString("o");
             string sourceState = RevitFacade.GetDocumentVersionGuid(doc).ToString();
+            // INCREMENTAL_SYNC_PLAN.md stage 0: the server logs these to learn whether NumberOfSaves is the same on
+            // every computer for one central version (old servers ignore unknown header fields).
+            int? numberOfSaves = null;
+            try { numberOfSaves = Document.GetDocumentVersion(doc)?.NumberOfSaves; } catch { }
+            bool unsynced = false;
+            try
+            {
+                unsynced = doc.IsWorkshared && doc.IsModified;
+            }
+            catch { }
 
             // Each chunk targets ~90% of the server limit, measured on the real JSON (no re-serialisation).
             var chunks = payload.Chunks(ChunkTargetBytes);
@@ -97,6 +108,10 @@ namespace ProjectPerseus.web
                     {
                         documentGuid = docGuid,
                         source_state = sourceState,
+                        numberOfSaves = numberOfSaves,
+                        fromVersion = fromVersion,
+                        syncKind = syncKind ?? "other",
+                        modifiedLocally = unsynced,
                         timestamp = timestamp,
                         revitUser = revitUsername,
                         revitAccountId = revitAccountId,

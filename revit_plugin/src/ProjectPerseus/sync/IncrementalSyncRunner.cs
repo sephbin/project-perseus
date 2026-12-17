@@ -58,6 +58,8 @@ namespace ProjectPerseus.sync
 
                 SyncProgressReporter.Stage("Finding what changed since the last upload…");
                 var elementChangeSet = revit.GetElementChangeSet(lastSyncVersionGuid);
+                SyncTrace.CompareWithChangeSet(revit.Document, elementChangeSet);
+                string fromVersion = lastSyncVersionGuid.ToString();
 
                 if (elementChangeSet.ContainsChanges())
                 {
@@ -85,10 +87,12 @@ namespace ProjectPerseus.sync
                         if (deletedIds.Count == 0)
                         {
                             Log.Info("PerformIncrementalSync: 0 elements match categories and 0 deletions — skipping submit.");
+                            SyncTrace.MarkUploaded(revit.Document, "incremental (nothing in categories)");
                             return;
                         }
                         Log.Info($"PerformIncrementalSync: 0 elements match categories, {deletedIds.Count} deletions — submitting deletions only.");
-                        StateSubmitter.SubmitElementPayload(new ElementPayload(), deletedIds, revit.Document, batchId);
+                        StateSubmitter.SubmitElementPayload(new ElementPayload(), deletedIds, revit.Document, batchId, fromVersion, "incremental");
+                        SyncTrace.MarkUploaded(revit.Document, "incremental (deletions only)");
                         return;
                     }
 
@@ -190,12 +194,13 @@ namespace ProjectPerseus.sync
                     }
 
                     Log.Info("About to run SubmitElementDeltas");
-                    StateSubmitter.SubmitElementPayload(payload, elementDeltaDeletedList, revit.Document, batchId);
+                    StateSubmitter.SubmitElementPayload(payload, elementDeltaDeletedList, revit.Document, batchId, fromVersion, "incremental");
+                    SyncTrace.MarkUploaded(revit.Document, "incremental");
                 }
                 else
                 {
                     Log.Info("No changes detected - skipping upload.");
-                    Log.Info("No changes detected - skipping upload.");
+                    SyncTrace.MarkUploaded(revit.Document, "incremental (no changes)");
                 }
             }
             // PacCache is gone — Revit can't replay the change set. Fall back to a full sync

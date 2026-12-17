@@ -459,6 +459,7 @@
     <Compile Include="sync\RevitSyncDialogCloser.cs" />
     <Compile Include="sync\StateSubmitter.cs" />
     <Compile Include="sync\SyncOrchestrator.cs" />
+    <Compile Include="sync\SyncTrace.cs" />
     <Compile Include="ui\ViolationOverlay.cs" />
     <Compile Include="ui\ViolationOverlayController.cs" />
     <Compile Include="ui\AlertsReviewForm.cs" />

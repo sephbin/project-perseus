@@ -85,6 +85,7 @@ namespace ProjectPerseus.sync
             if (!config.FeatureSwitches.IsOff("ids")) ids.IdIndexMaintainer.Subscribe(application);
             if (!config.FeatureSwitches.IsOff("collections")) collections.CollectionListController.Subscribe(application);
             revit.DocumentSettle.Subscribe(application);
+            SyncTrace.Subscribe(application);   // INCREMENTAL_SYNC_PLAN.md stage 0: version / change-set evidence (log only)
             if (!config.FeatureSwitches.IsOff("violations.cache")) violations.ElementCategoryCache.Subscribe(application);
 
             var syncHandler = new AutoSyncEvent();
@@ -128,6 +129,7 @@ namespace ProjectPerseus.sync
             ids.IdIndexMaintainer.Unsubscribe(application);
             violations.ElementCategoryCache.Unsubscribe(application);
             revit.DocumentSettle.Unsubscribe(application);
+            SyncTrace.Unsubscribe(application);
             _alertPoller?.Stop();
             _queueWebForm?.Close();
             ui.ViolationOverlayController.Stop();
