@@ -189,6 +189,14 @@ ProjectPerseus/
 │                                 violation highlights / symbols, ChangeHighlightServer), MarkersVisible (MarkerSetStore.ShowMarkers) and
 │                                 RelationshipsVisible (RelationshipSetStore.ShowRelationships) = child eyes, drawn only with the main eye
 │                                 open (MarkersShown / RelationshipsShown); *ToShow decide which badges appear.
+├── devcli/                       NEW (2026-12-17). Developer command line into a running Revit (tests). OFF unless
+│   │                             %AppData%\ProjectPerseus\devcli.enabled exists (never enable on users' PCs).
+│   ├── DevCliServer.cs           Named pipe perseus-devcli-<pid>, one JSON line per request; token in AppData\ProjectPerseus\devcli\
+│   │                             <pid>.json; commands run in an ExternalEvent (valid API context: open / sync / close documents);
+│   │                             Revit dialogs during a command reported, answered only via "answer": {dialogId: result}.
+│   └── DevCliCommands.cs         ping, docs, version, uploadversion, newlocal, open, close (not the active doc), move, save, sync,
+│                                 reload, diff (GetChangedElements). Client: revit_plugin/tools/perseus_cli.py (never probe the pipe
+│                                 for existence: that takes the server's only connection).
 ├── logging/                      NEW (P7, 2026-05-30). Single logging front door.
 │   ├── Log.cs                    Static Log.Info/Warn/Error/Exception/InitSession. Info is
 │                                 file only; Warn/Error/Exception also write to Sentry +
@@ -1011,6 +1019,11 @@ ProjectPerseus/
 │   ├── SyncTrace.cs              NEW (2026-12-17). INCREMENTAL_SYNC_PLAN.md stage 0, log only: VersionGUID + NumberOfSaves at
 │   │                             save / sync / reload start + end, DocumentChanged counts inside sync / reload, ids changed since
 │   │                             the last upload (own vs incoming) vs Revit's incremental change set ("NOT in Revit's change set").
+│   ├── UploadVersion.cs          NEW (2026-12-17). Version an upload is stamped with (source_state = next incremental's diff start):
+│   │                             with unsynced edits, the last CLEAN version (seen at open / sync / reload). Revit mints a new
+│   │                             VersionGUID at the first edit after a sync and keeps it until the next sync, so stamping the
+│   │                             in-progress GUID hid that session's edits (TBY lost edits 2026-12-17). Never stamp
+│   │                             GetDocumentVersion directly: use UploadVersion.For(doc).
 │   ├── UserSyncOptions.cs        NEW (2026-11-05). Plain copy of the user's Sync with Central dialog options (comment,
 │   │                             compact, relinquish flags), captured pre-sync; Build() makes options for Perseus re-syncs.
 │   └── RevitSyncDialogCloser.cs  Win32 P/Invoke: CloseSoon() (after e.Cancel()) closes Revit's "Sync With Central"
@@ -1138,6 +1151,7 @@ ProjectPerseus/
 ├── collections/                  [IN PROGRESS 2026-11-24] Reference collections: core + templates + window (ui/CollectionsWindow) done; audit next (see §6.1, REFERENCE_COLLECTIONS_PLAN.md).
 ├── mapping/                      [IN PROGRESS 2026-11-12] Family mapping (see §6.1, FAMILY_MAPPING_PLAN.md).
 ├── ownership/                    [DONE 2026-11-05] OwnershipScanner + OwnershipTracker (see §6.1).
+├── devcli/                       [DONE 2026-12-17] Developer CLI for tests (see §6.1).
 ├── queue/                        Renamed from commands/ (folder now matches namespace).
 │   ├── AutoSyncEvent.cs
 │   └── QueuePoller.cs

@@ -1,8 +1,31 @@
 # Incremental sync: never lose an edit (plan)
 
-Status: stage 0 logging BUILT 2026-12-17 (plugin sync/SyncTrace.cs + upload header fields; server: one Server log
-row per upload, logger perseus.uploads, django-perseus 65d3ee7). Test runs on the dev PC (rbk) and evidence from
-normal use at work still to collect. Stages 1-6: plan.
+Status 2026-12-17: stage 0 DONE (logging + tests, results below). ROOT CAUSE FOUND AND FIXED (sync/UploadVersion.cs).
+Stages 1-6: plan, re-prioritised below in the light of the results.
+
+## Stage 0 results (2026-12-17, dev PC, file-based central, driven by the dev CLI devcli/ + tools/perseus_cli.py)
+
+1. Local save: VersionGUID and NumberOfSaves unchanged.
+2. Revit mints a NEW VersionGUID at the FIRST EDIT after an open / sync / reload and keeps it for every later edit until
+   the next sync. Sync itself keeps the GUID and adds 1 to NumberOfSaves (also with nothing to send; the reload inside a
+   sync adds another 1). GetChangedElements(G) lists only changes AFTER version G, so edits made while the document was
+   at G (the current unsynced session) are invisible to a diff from G.
+3. ROOT CAUSE of TBY: "Keynoting Settings" edit 10:14:26 (new GUID aefbbfd7, unsynced), full upload 10:15 stamped
+   aefbbfd7, signs edited 10:18-10:32 under the same GUID, sync 10:33, incremental at 10:35 diffed from aefbbfd7 = empty.
+   Reproduced exactly (diff from the stamped GUID: 0 changes; from the version before the first edit: all 4).
+   Fix: sync/UploadVersion.cs: with unsynced edits an upload stamps the last CLEAN version (open / sync / reload);
+   verified: the diff then returns all 4. Any upload taken mid-session (ribbon full upload) was affected.
+4. VersionGUID and NumberOfSaves are GLOBAL: every local of the same central shows the same GUID + saves for the same
+   central version (two locals checked). NumberOfSaves = central save count -> usable as the server's ordering.
+5. Incoming changes: the reload inside Sync with Central raises DocumentChanged as a "Reload Latest" transaction
+   (TransactionCommitted) inside the sync window, ids included (SyncTrace logs them as incoming). A manual Reload Latest
+   leaves the document modified=True.
+6. The earlier "first edit didn't mint a GUID" observation was an artefact of a central created in the same session.
+7. Not the cause: key schedule writes inside the sync event (old 1.4.97 at work) - many such syncs uploaded fine.
+
+Consequences for the plan: stage 3's per-computer baseline must also follow rule 2 (store the clean version, not the
+version at upload time). The journal (stage 2) stays valuable as a second source and for warnings; markers (stage 5)
+unchanged. Server ordering by NumberOfSaves (stage 4) is confirmed viable.
 
 ## Why: the 2026-12-17 incident (TBY, signs not updated)
 
